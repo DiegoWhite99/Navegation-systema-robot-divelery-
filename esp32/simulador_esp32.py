@@ -7,6 +7,10 @@ Sirve para probar el puente (comandos/esp32_puente.py) y la web sin la placa:
   python3 simulador_esp32.py --retardo 120 --jitter 40 --perdida 0.1
 y en otra terminal un robot_web.py de prueba que la use:
   ROBOT_WEB_PUERTO=6396 ESP_IP=127.0.0.1 python3 ../comandos/robot_web.py
+Por cable (como el USB aislado del robot), en una pseudo-terminal en lugar de UDP:
+  python3 simulador_esp32.py --serie /tmp/esp_sim     # crea el enlace /tmp/esp_sim -> /dev/pts/N
+  ROBOT_WEB_PUERTO=6396 ESP_TRANSPORTE=cable ESP_PUERTO=/tmp/esp_sim python3 ../comandos/robot_web.py
+Por cable todo es de confianza y nada va firmado (como el firmware con Serial/Serial0).
 
 Imprime una línea "MOTOR <modo> <vel>" cada vez que cambia lo que harían los motores.
 Igual que la placa: si se mueve y no recibe nada en 0.5 s, frena ("EV WATCHDOG").
@@ -28,12 +32,17 @@ import hashlib
 import hmac
 import json
 import os
+import pty
 import random
 import re
+import select
 import signal
 import socket
 import threading
 import time
+import tty
+
+SERIE = "serie"   # destino de las respuestas por cable
 
 WATCHDOG_S = 0.5
 
@@ -43,9 +52,11 @@ class Simulador:
         self.a = args
         for k in ("motor_invertido", "hall_invertido", "hall_muerto"):     # "izq,der" -> {"izq", "der"}
             setattr(args, k, {x.strip() for x in getattr(args, k).split(",") if x.strip()})
+        self.fd_serie = None
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.sock.bind((args.host, args.puerto))
+        if not args.serie:            # por cable no usa el puerto UDP
+            self.sock.bind((args.host, args.puerto))
         self.lock = threading.RLock()   # RLock: SIGUSR1 (reiniciar) puede llegar con el lock tomado
         self.modo, self.vel = "STOP", 0
         self.t_linea = time.monotonic()
@@ -93,6 +104,14 @@ class Simulador:
 
     # ------------------------------------------------------------ envío con retardo y pérdida
     def _mandar(self, texto, destino):
+        if destino == SERIE:   # por cable: sin firma; el retardo es el del USB (casi nada)
+            if random.random() < self.a.perdida:
+                return
+            try:
+                os.write(self.fd_serie, (texto + "\r\n").encode())
+            except OSError:
+                pass
+            return
         if self.clave:
             texto = f"{texto} f{self._firma('R', texto)}"
         if random.random() < self.a.perdida:
@@ -220,6 +239,46 @@ class Simulador:
             return f"OK {cmd}"
         return f"ERR orden desconocida: {cmd}"
 
+    def correr_serie(self, enlace):
+        """Como la placa por el cable USB: una pseudo-terminal; el puente abre `enlace`."""
+        self.fd_serie, esclavo = pty.openpty()
+        tty.setraw(esclavo)
+        nombre = os.ttyname(esclavo)
+        try:
+            os.unlink(enlace)
+        except FileNotFoundError:
+            pass
+        os.symlink(nombre, enlace)
+        print(f"ESP32 simulada por cable en {enlace} -> {nombre} · pérdida {self.a.perdida:.0%}", flush=True)
+        self._mandar("READY robot_motores (simulada)", SERIE)
+        buf = b""
+        try:
+            while True:
+                listos, _, _ = select.select([self.fd_serie], [], [], 0.5)
+                if not listos:
+                    continue
+                try:
+                    datos = os.read(self.fd_serie, 4096)
+                except OSError:          # nadie tiene abierto el otro lado: esperar
+                    time.sleep(0.05)
+                    continue
+                buf += datos
+                while b"\n" in buf:
+                    linea, buf = buf.split(b"\n", 1)
+                    linea = linea.decode(errors="replace").strip()
+                    if not linea or random.random() < self.a.perdida:
+                        continue
+                    with self.lock:
+                        self.orin = SERIE
+                        respuesta = self.procesar(linea, True)
+                        if respuesta:
+                            self._mandar(respuesta, SERIE)
+        finally:
+            try:
+                os.unlink(enlace)
+            except OSError:
+                pass
+
     def correr(self):
         print(f"ESP32 simulada ({'v1' if self.a.v1 else 'v3 con firma' if self.clave else 'v2'}) en {self.a.host}:{self.a.puerto} · "
               f"retardo {self.a.retardo} ms ± {self.a.jitter} · pérdida {self.a.perdida:.0%}", flush=True)
@@ -265,9 +324,15 @@ if __name__ == "__main__":
     p.add_argument("--jitter", type=float, default=1.0, help="ms de variación del retardo")
     p.add_argument("--perdida", type=float, default=0.0, help="probabilidad de perder un paquete (cada sentido)")
     p.add_argument("--clave", default="", help="clave de órdenes en hex (firmware v3: órdenes firmadas)")
+    p.add_argument("--serie", default="", metavar="ENLACE",
+                   help="por cable: crea una pseudo-terminal y el enlace ENLACE a ella (en vez de UDP)")
     try:
         sim = Simulador(p.parse_args())
         signal.signal(signal.SIGUSR1, sim.reiniciar)
-        sim.correr()
+        signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
+        if sim.a.serie:
+            sim.correr_serie(sim.a.serie)
+        else:
+            sim.correr()
     except KeyboardInterrupt:
         pass

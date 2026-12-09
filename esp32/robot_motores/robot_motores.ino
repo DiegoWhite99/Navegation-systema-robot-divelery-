@@ -13,11 +13,14 @@
 //     y esas no cuentan para la parada de seguridad. Las respuestas por WiFi también van firmadas.
 //   - Sin clave: la puerta de enlace (su hotspot, 10.42.0.1) y, si red_config.h define
 //     RED_ORIN_IP (router dedicado), también esa IP.
-//  También acepta las mismas órdenes por USB (Serial / Serial0) para pruebas.
+//  También acepta las mismas órdenes por cable USB (Serial = USB nativo, Serial0 = CH341), y desde
+//  el 2026-12-09 ese es el enlace del robot: USB con aislamiento galvánico (ADuM3160), sin WiFi.
+//  Lo que llega por cable es de confianza (no se firma). Con las órdenes por cable, perder la WiFi
+//  no frena: la WiFi queda para la carga por OTA. STATUS dice por dónde llegan ("tr").
 //
 //  CONFIABILIDAD / SEGURIDAD
 //   - Parada de seguridad: si no llega NINGUNA orden en WATCHDOG_MS mientras se mueve, frena.
-//   - Si se pierde la WiFi, frena al instante y se reconecta sola.
+//   - Si se pierde la WiFi y las órdenes venían por WiFi, frena al instante y se reconecta sola.
 //   - WiFi sin ahorro de energía (menos retraso) y potencia de transmisión máxima.
 //   - MOVE lleva un número de orden: si llega repetido (reintento de la Orin), no se repite.
 //   - Firmware v2: devuelve el número de cada orden (la Orin mide la ida y vuelta de cada
@@ -675,6 +678,7 @@ String estadoJson(const String& num) {
   j += "\"adjPwm\":" + String(ajustePwmAplicado) + ",";
   j += "\"fw\":\"" + String(FW_VERSION) + "\",";
   j += "\"rot\":1,";   // sabe girar en el sitio (CTRL ROTL/ROTR)
+  j += "\"tr\":\"" + String(puertoOrin == &orinUdp ? "wifi" : "cable") + "\",";   // por dónde llegan las órdenes
   j += "\"rssi\":" + (wifiConectada ? String(WiFi.RSSI()) : String("null")) + ",";
   j += "\"canal\":" + (wifiConectada ? String(WiFi.channel()) : String("null")) + ",";
   j += "\"reconex\":" + String(reconexionesWifi) + ",";
@@ -937,7 +941,9 @@ void vigilarWifi() {
                    " RSSI " + String(WiFi.RSSI()) + " dBm");
   } else if (!ahora && wifiConectada) {
     wifiConectada = false;
-    if (modoActual != "STOP") pararMotores();   // sin enlace con la Orin: frenar YA
+    // Sin enlace con la Orin: frenar YA. Si las órdenes llegan por el cable (USB aislado), la
+    // WiFi solo sirve para la carga por OTA: perderla no corta nada (el watchdog sigue igual).
+    if (modoActual != "STOP" && puertoOrin == &orinUdp) pararMotores();
     Serial.println("EV SIN_WIFI");
   }
   if (!ahora && millis() - ultimoIntentoWifiMs > 5000) {   // reintento por si acaso

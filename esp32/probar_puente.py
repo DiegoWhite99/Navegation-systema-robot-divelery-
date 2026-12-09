@@ -15,6 +15,9 @@ Levanta simulador_esp32.py en 127.0.0.1:4210 y un robot_web.py de prueba en el p
      firma inventada o reenviando una orden grabada), lo que no es de confianza no alimenta la
      parada de seguridad, un STOP de cualquiera frena, la placa que arranca de nuevo se sigue
      sola, y con otra clave (o un firmware viejo) no hay enlace y se dice por qué
+ 10. por cable (USB aislado, el enlace del robot desde el 2026-12-09): la ESP32 simulada en una
+     pseudo-terminal; maneja sin firmar aunque haya clave, mide el enlace, frena por hombre muerto,
+     detecta el cable suelto y se reconecta sola; "auto" nunca toma el puerto del LIDAR
 Uso:  python3 probar_puente.py
 """
 import hashlib
@@ -69,10 +72,12 @@ class Sim:
 
 
 class Web:
-    def __init__(self, clave=""):
+    def __init__(self, clave="", transporte="wifi", puerto=""):
         # ESP_CLAVE_ORDENES siempre fijada: nunca la del robot.conf de verdad
         env = dict(os.environ, ROBOT_WEB_PUERTO=str(PUERTO_WEB), ESP_IP="127.0.0.1",
-                   ESP_TRANSPORTE="wifi", ESP_CLAVE_ORDENES=clave)
+                   ESP_TRANSPORTE=transporte, ESP_CLAVE_ORDENES=clave)
+        if puerto:
+            env["ESP_PUERTO"] = puerto
         self.p = subprocess.Popen([sys.executable, WEB], env=env)
         self.c = http.client.HTTPConnection("127.0.0.1", PUERTO_WEB, timeout=3)
         for _ in range(100):
@@ -355,6 +360,57 @@ def main():
         t = esperar(lambda: "firmware viejo" in web.get("/api/motores").get("error", ""), 4)
         check("con un firmware sin firma (v2) y clave en la Orin: no hay enlace y lo dice",
               t is not None and not web.get("/api/motores")["conectada"], web.get("/api/motores").get("error", "")[:70])
+
+        # 10. por cable
+        print("10. Por cable (USB aislado, sin WiFi)")
+        web.parar()
+        sim.parar()
+        enlace = f"/tmp/esp_sim_cable_{os.getpid()}"
+        sim = Sim("--serie", enlace)
+        web = Web(os.urandom(32).hex(), "cable", enlace)   # con clave: por cable igual no se firma
+        t = esperar(lambda: web.get("/api/motores")["conectada"], 4)
+        m = web.get("/api/motores")
+        check("conecta por cable (sin firmar aunque haya clave)", t is not None and (m.get("puerto") or "").startswith("cable"),
+              f"{t:.2f} s · {m.get('puerto')}" if t else m.get("error", ""))
+        web.post("/api/enlace/reiniciar")
+        time.sleep(1.5)
+        e = web.get("/api/enlace")
+        check("enlace ok y rápido por cable", e["estado"] == "ok" and (e["p95_ms"] or 999) < 20,
+              f"p50 {e['p50_ms']} ms · p95 {e['p95_ms']} ms · {e['respuestas']} respuestas")
+        tiempos, resp = manejar_durante(web, 0.8, "FWD", 50)
+        check("maneja por cable", sim.cuando("FWD 50", 0) is not None and all(r["ok"] for r in resp), sim.ultimo())
+        t_suelta = time.monotonic()
+        t = esperar(lambda: sim.cuando("STOP 0", t_suelta) is not None, 1.5)
+        check("hombre muerto por cable", t is not None and t < 0.6, f"{t:.2f} s" if t else "no frenó")
+        manejar_durante(web, 0.3, "RIGHT", 40)
+        t0 = time.monotonic()
+        web.post("/api/parar")
+        t = esperar(lambda: sim.cuando("STOP 0", t0) is not None, 1.0, 0.002)
+        check("STOP por cable en < 50 ms", t is not None and t < 0.05, f"{t * 1000:.0f} ms" if t else "no llegó")
+        sim.parar()                                         # se suelta el cable
+        t = esperar(lambda: web.get("/api/enlace")["estado"] == "caido", 2)
+        r, _ = web.post("/api/manejar", {"dir": "FWD", "vel": 50})
+        check("cable suelto: se detecta en < 1 s y no deja mover", t is not None and t < 1.0 and r["ok"] is False,
+              f"{t:.2f} s" if t else "no lo notó")
+        sim = Sim("--serie", enlace)                        # se vuelve a conectar
+        t = esperar(lambda: web.get("/api/enlace")["estado"] == "ok", 5)
+        check("se reconecta sola al volver el cable", t is not None, f"{t:.2f} s" if t else "no volvió")
+
+        sys.path.insert(0, os.path.join(AQUI, "..", "comandos"))
+        import glob as glob_mod
+        import esp32_puente
+        falsos = ["/dev/serial/by-id/usb-Silicon_Labs_CP2102_USB_to_UART_Bridge_Controller_0001-if00-port0",
+                  "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0",
+                  "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_AA:BB-if00",
+                  "/dev/ttyACM0", "/dev/ttyUSB0"]
+        original = glob_mod.glob
+        try:
+            esp32_puente.glob.glob = lambda patron: [f for f in falsos if f.startswith(patron.rstrip("*"))]
+            elegidos = esp32_puente.puertos_esp32()
+        finally:
+            esp32_puente.glob.glob = original
+        check("«auto» solo toma puertos by-id de la ESP32, nunca el LIDAR ni /dev/tty* a ciegas",
+              elegidos == falsos[1:3], ", ".join(os.path.basename(x) for x in elegidos))
     finally:
         sim.parar()
         web.parar()

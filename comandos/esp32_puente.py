@@ -1,10 +1,15 @@
 """Puente Orin <-> ESP32-S3 (firmware ~/Documents/ROS/esp32/robot_motores).
 
 Transporte (ESP_TRANSPORTE en robot.conf):
-  wifi (siempre)  la ESP32 está unida a la misma WiFi que la Orin (la del lugar o el hotspot);
+  cable (desde el 2026-12-09, el del robot)  cable USB con aislamiento galvánico (ADuM3160)
+                  entre la Orin y la ESP32: el robot se mueve sin WiFi. ESP_PUERTO = la ruta
+                  exacta en /dev/serial/by-id/ (o "auto": solo un puerto by-id de Espressif o del
+                  CH341 de la placa; nunca /dev/ttyACM* ni /dev/ttyUSB* a ciegas, que puede ser el
+                  LIDAR). Se abre sin mover DTR/RTS (si no, la placa se reinicia). Por cable no se
+                  firma: lo que llega por el cable es de confianza para el firmware. "usb" = lo mismo.
+  wifi            la ESP32 está unida a la misma WiFi que la Orin (la del lugar o el hotspot);
                   órdenes por UDP, puerto 4210. La Orin la encuentra sola (PING por difusión en
                   cada red de la Orin y a la última IP conocida -> PONG) o usa ESP_IP si se fija.
-  usb             quedó de las pruebas (ESP_PUERTO). La ESP32 trabaja solo por WiFi.
 
 Órdenes firmadas (firmware v3, ESP_CLAVE_ORDENES en robot.conf): en una red compartida cualquiera
 puede mandar paquetes a la ESP32, así que cada orden lleva "s<n> f<firma>" (HMAC-SHA256 de la
@@ -88,6 +93,14 @@ ORDENES_LIBRES = ("PING", "STATUS", "STOP")   # la placa las contesta sin firma 
 CACHE_IP = os.environ.get("ESP_CACHE_IP") or os.path.expanduser("~/.cache/robot_delivery/esp32_ip")
 
 
+def puertos_esp32():
+    """Puertos by-id que son de la ESP32 (USB nativo de Espressif o el CH341 de la placa).
+    Nunca /dev/ttyACM* ni /dev/ttyUSB* sueltos: el LIDAR (CP2102) también es /dev/ttyUSB*."""
+    return [x for x in sorted(glob.glob("/dev/serial/by-id/*"))
+            if any(k in x for k in ("Espressif", "303a", "ESP32", "1a86", "QinHeng", "CH34"))
+            and not any(k in x.lower() for k in ("silicon_labs", "cp210"))]
+
+
 def _percentil(ordenados, q):
     if not ordenados:
         return None
@@ -102,6 +115,8 @@ class PuenteESP32:
     def __init__(self, puerto="auto", baudios=115200, transporte="wifi", esp_ip="",
                  difusion=None, clave=""):
         self.transporte = (transporte or "wifi").lower()
+        if self.transporte == "usb":
+            self.transporte = "cable"
         self.puerto_conf = puerto or "auto"
         self.baudios = baudios
         self.esp_ip_fija = esp_ip or ""
@@ -181,20 +196,30 @@ class PuenteESP32:
             return False
         p = self.puerto_conf
         if p == "auto":
-            cands = [x for x in sorted(glob.glob("/dev/serial/by-id/*"))
-                     if any(k in x for k in ("Espressif", "303a", "ESP32", "1a86", "USB_Serial"))]
-            cands += sorted(glob.glob("/dev/ttyACM*"))
+            cands = puertos_esp32()
             p = cands[0] if cands else None
         if not p:
-            self.error = "ESP32 no conectada por USB"
+            self.error = "ESP32 no conectada por el cable (no hay su puerto en /dev/serial/by-id)"
+            return False
+        if not os.path.exists(p):
+            self.error = f"ESP32 no conectada por el cable ({p} no existe)"
             return False
         try:
-            self.ser = serial.Serial(p, self.baudios, timeout=0.05, write_timeout=0.2)
+            # Sin mover DTR/RTS: con el CH341 (y con el USB nativo del ESP32-S3) bajar y subir esas
+            # líneas reinicia la placa. Se dejan en bajo ANTES de abrir.
+            ser = serial.Serial()
+            ser.port, ser.baudrate = p, self.baudios
+            ser.timeout, ser.write_timeout = 0, 0.2
+            ser.dsrdtr = ser.rtscts = False
+            ser.dtr = ser.rts = False
+            ser.open()
+            self.ser = ser
             self.puerto, self.error = p, ""
-            time.sleep(0.3)
+            time.sleep(0.1)
             self.ser.reset_input_buffer()
+            self._evento(f"ESP32 por cable en {p}")
             return True
-        except (OSError, serial.SerialException) as e:
+        except (OSError, ValueError, serial.SerialException) as e:
             self.ser, self.error = None, f"no pude abrir {p}: {e}"
             return False
 
@@ -223,7 +248,7 @@ class PuenteESP32:
                 if self.ser is not None:
                     self.ser.write((texto + "\n").encode())
                     return True
-            except OSError as e:
+            except (OSError, ValueError) as e:
                 if self.ser is not None:
                     self._cerrar_usb(f"se perdió la conexión con la ESP32 ({e})")
                 else:
@@ -332,16 +357,21 @@ class PuenteESP32:
                     if listos:
                         self._recibir_udp()
                 else:
-                    datos = self.ser.read(512)
+                    # select: no se queda esperando 50 ms por lectura (el STOP se repite cada 50 ms)
+                    listos, _, _ = select.select([self.ser.fileno()], [], [], 0.01)
+                    datos = self.ser.read(4096) if listos else b""
+                    if listos and not datos:
+                        raise OSError("el cable se desconectó")
                     if datos:
                         self._oido(time.monotonic())
                     buf += datos
                     while b"\n" in buf:
                         linea, buf = buf.split(b"\n", 1)
                         self._procesar(linea.decode(errors="replace").strip())
-            except OSError as e:
+            except (OSError, ValueError, TypeError) as e:
                 if self.ser is not None:
                     self._cerrar_usb(f"se perdió la conexión con la ESP32 ({e})")
+                    buf = b""
                 else:
                     time.sleep(0.05)
 
@@ -474,7 +504,8 @@ class PuenteESP32:
             return
         if linea.startswith(("EV ", "ERR ", "READY")):
             self._evento(linea)
-            if linea in ("EV WATCHDOG", "EV SIN_WIFI") or linea.startswith("READY"):
+            if linea == "EV WATCHDOG" or linea.startswith("READY") or \
+                    (linea == "EV SIN_WIFI" and self.sock is not None):   # por cable la WiFi no frena
                 self.manejando = False
 
     # ------------------------------------------------------------ medición del enlace
@@ -629,13 +660,13 @@ class PuenteESP32:
             self.parar("dirección inválida")
             return False
         ahora = time.monotonic()
-        if ahora - self.t_parada_cliente < GUARDA_TRAS_STOP_S:
-            return True   # orden atrasada que llegó después del STOP: no arranca
         estado = self.estado_enlace(ahora)
-        if estado == "caido":
+        if estado == "caido":         # primero: con el enlace caído la respuesta es siempre «no»
             if self.manejando:
                 self.parar("enlace caído")
             return False
+        if ahora - self.t_parada_cliente < GUARDA_TRAS_STOP_S:
+            return True   # orden atrasada que llegó después del STOP: no arranca
         vel = max(0, min(100, int(velocidad)))
         if estado == "lento":
             vel = min(vel, VEL_MAX_LENTO)
@@ -686,7 +717,8 @@ class PuenteESP32:
         fresca = ahora - self.t_telemetria < ENLACE_CAIDO_S
         conectada = self._abierto() and fresca
         donde = (f"WiFi {self.esp_ip_fija or self.esp_ip}" if self.sock is not None
-                 and (self.esp_ip_fija or self.esp_ip) else self.puerto)
+                 and (self.esp_ip_fija or self.esp_ip) else
+                 (f"cable {os.path.basename(self.puerto)}" if self.puerto else None))
         err = "" if conectada else (self.error or "la ESP32 no responde")
         if not conectada and self.clave and ahora - self.t_firma_mala < 3.0:
             err = ("la ESP32 responde sin la firma de esta clave (¿firmware viejo o clave distinta?): "

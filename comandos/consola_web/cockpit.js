@@ -117,7 +117,10 @@ RD.on('manejo', () => { Agente.mio = false; });
     } else { $('vEnl').textContent = '—'; anillo('anEnl', 0, 'mal'); }
     const dir = Manejo.direccion();
     $('fOrden').textContent = dir ? Manejo.NOMBRES[dir] : a && a.vivo ? 'explorando · ' + (Agente.ESTADOS[a.estado] || a.estado || '') : 'detenido';
-    $('fEsp').textContent = !m ? 'sin servicio' : m.conectada ? `conectados · ${e && e.firmware ? 'v' + e.firmware : ''}${e && e.firma ? ' · firmadas' : ''}` : 'sin conexión';
+    const cable = !!(m && m.transporte === 'cable');
+    $('fEsp').textContent = !m ? 'sin servicio' : m.conectada
+      ? `conectados${cable ? ' por cable' : ''} · ${e && e.firmware ? 'v' + e.firmware : ''}${e && e.firma && !cable ? ' · firmadas' : ''}`
+      : cable ? 'sin conexión (cable)' : 'sin conexión';
     $('fEsp').style.color = m && m.conectada ? 'var(--ok)' : 'var(--mal)';
     $('fYaw').textContent = t.yawAct != null ? Math.round(t.yawAct) + '°' + (t.imuOk === false ? ' (sin IMU)' : '') : '—';
     $('fPerdida').textContent = e && e.perdida_pct != null ? e.perdida_pct + ' %' : '—';

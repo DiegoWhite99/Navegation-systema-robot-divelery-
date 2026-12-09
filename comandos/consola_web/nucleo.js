@@ -104,14 +104,21 @@ function pintarBarra() {
   $('puntoRobot').className = 'punto ' + nivel;
   $('estadoRobot').textContent = texto;
   // enlace: p95 de las órdenes a la ESP32
-  const ce = $('chipEnlace');
+  // por cable (USB aislado, ADuM3160) el chip lleva el ícono USB y dice «cable»; por WiFi, el de la WiFi
+  const ce = $('chipEnlace'), cable = !!(m && m.transporte === 'cable');
+  ce.querySelector('use').setAttribute('href', cable ? '#i-usb' : '#i-wifi');
   if (m && m.conectada && e) {
     const ms = e.p95_ms ?? e.ultimo_ms;
     ce.className = 'chip ' + (NIVEL_ENLACE[e.estado] || '');
-    ce.querySelector('span').textContent = e.estado === 'caido' ? 'caído' : ms != null ? Math.round(ms) + ' ms' : '…';
-    ce.title = `Enlace con la ESP32: ${e.estado}` + (e.p50_ms != null ? ` · mediana ${e.p50_ms} ms · p95 ${e.p95_ms} ms` : '') +
-      (e.perdida_pct != null ? ` · pérdida ${e.perdida_pct} %` : '') + (e.firma ? ' · órdenes firmadas' : '');
-  } else { ce.className = 'chip mal'; ce.querySelector('span').textContent = 'ESP32'; ce.title = (m && m.error) || 'La ESP32 no responde'; }
+    ce.querySelector('span').textContent = e.estado === 'caido' ? (cable ? 'cable: caído' : 'caído')
+      : (cable ? 'cable · ' : '') + (ms != null ? Math.round(ms) + ' ms' : '…');
+    ce.title = (cable ? 'Enlace con la ESP32 por cable USB aislado: ' : 'Enlace con la ESP32 por WiFi: ') + e.estado +
+      (e.p50_ms != null ? ` · mediana ${e.p50_ms} ms · p95 ${e.p95_ms} ms` : '') +
+      (e.perdida_pct != null ? ` · pérdida ${e.perdida_pct} %` : '') + (e.firma && !cable ? ' · órdenes firmadas' : '');
+  } else {
+    ce.className = 'chip mal'; ce.querySelector('span').textContent = cable ? 'cable: ESP32' : 'ESP32';
+    ce.title = (m && m.error) || 'La ESP32 no responde';
+  }
   // mapeo
   const cm = $('chipMapeo');
   if (!c || !c.panel) { cm.className = 'chip'; cm.querySelector('span').textContent = 'sin mapeo'; cm.title = 'No hay quien mapee (servicio robot-mapeo apagado y panel cerrado).'; }
@@ -127,7 +134,9 @@ function pintarAlerta() {
   let texto = '', mal = false;
   if (RD.pagina === 'cockpit') {
     if (RD.sinApi) { texto = 'El servicio de motores (robot-web) no responde: en la Orin, «start_robot».'; mal = true; }
-    else if (m && !m.conectada) texto = 'Motores sin conexión: ' + (m.error || 'revisa que la ESP32 tenga batería y esté en la WiFi') + '. El manejo no moverá el robot.';
+    else if (m && !m.conectada) texto = 'Motores sin conexión: ' + (m.error || (m.transporte === 'cable'
+      ? 'revisa el cable USB, el aislador ADuM3160 y la batería de la ESP32'
+      : 'revisa que la ESP32 tenga batería y esté en la WiFi')) + '. El manejo no moverá el robot.';
     else if (m && m.enlace && m.enlace.estado === 'caido') { texto = 'La ESP32 no responde a tiempo: las órdenes de movimiento se rechazan hasta que el enlace vuelva.'; mal = true; }
     else if (m && m.enlace && m.enlace.estado === 'lento') texto = `Enlace lento con la ESP32 (p95 ${m.enlace.p95_ms ?? '—'} ms, pérdida ${m.enlace.perdida_pct ?? '—'} %): velocidad limitada al ${m.enlace.vel_max} %.`;
   }

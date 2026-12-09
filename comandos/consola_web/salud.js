@@ -72,12 +72,13 @@
       <div><small>Máximo</small><b>${ms(e.max_ms)}</b></div><div><small>Pérdida</small><b>${e.perdida_pct ?? '—'}<small> %</small></b></div>`;
     $('sEnlace').innerHTML = `
       <dt>Estado</dt><dd>${{ok: 'bien', lento: `lento · velocidad máx. ${e.vel_max} %`, caido: 'caído · no se deja mover'}[e.estado] || e.estado}</dd>
+      <dt>Conexión</dt><dd>${m.transporte === 'cable' ? 'cable USB aislado (ADuM3160)' : 'WiFi'}</dd>
       <dt>Dónde</dt><dd>${esc(m.puerto)}</dd>
       <dt>Firmware</dt><dd>v${esc(e.firmware)}${e.mide_cada_orden ? '' : ' (mide con un STATUS a la vez)'}</dd>
-      <dt>Órdenes firmadas</dt><dd>${e.firma ? 'sí (HMAC-SHA256)' : 'no'}${e.firmas_malas ? ` · ${e.firmas_malas} con firma mala` : ''}</dd>
+      <dt>Órdenes firmadas</dt><dd>${m.transporte === 'cable' ? 'no hace falta (cable)' : e.firma ? 'sí (HMAC-SHA256)' : 'no'}${e.firmas_malas ? ` · ${e.firmas_malas} con firma mala` : ''}</dd>
       ${e.rssi_dbm != null ? `<dt>Señal de la ESP32</dt><dd>${e.rssi_dbm} dBm · canal ${e.canal}</dd>` : ''}
       <dt>Mayor corte</dt><dd>${e.mayor_corte_ms ? Math.round(e.mayor_corte_ms) + ' ms' : '—'}</dd>
-      <dt>Reconexiones WiFi</dt><dd>${e.reconexiones ?? 0}</dd>
+      ${m.transporte === 'cable' ? '' : `<dt>Reconexiones WiFi</dt><dd>${e.reconexiones ?? 0}</dd>`}
       <dt>Paradas por seguridad</dt><dd>${e.paradas_watchdog ?? 0}</dd>
       <dt>Ventana</dt><dd>últimos ${e.ventana_s} s · ${e.respuestas ?? 0} respuestas</dd>`;
     const p95 = e.p95_ms ?? 0, perdida = e.perdida_pct ?? 0;
