@@ -43,6 +43,7 @@ TIPOS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
          ".json": "application/json", ".ico": "image/x-icon", ".ttf": "font/ttf"}
 SHM = os.environ.get("PANEL_SLAM_DIR", "/dev/shm/panel_slam")
 PROFUNDIDAD = os.path.join(SHM, "profundidad.jpg")   # la escribe vision/detector_objetos.py
+MIRANDO_PROFUNDIDAD = os.path.join(SHM, "mirando_profundidad")   # mientras alguien mira: 30 fps
 LIDAR = os.path.join(SHM, "lidar.json")              # puntos del LIDAR en vivo (vision/mapa_web.py)
 MAX_CUERPO_API = 65536       # la API de los motores acepta hasta esto
 OPERADOR_S = 20              # una sesión con pedidos en estos segundos cuenta como operador conectado
@@ -366,9 +367,16 @@ class Manejador(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         self.close_connection = True
-        ultimo, quieto = 0.0, time.monotonic()
+        ultimo, quieto, t_marca = 0.0, time.monotonic(), 0.0
         try:
             while time.monotonic() - quieto < 30:        # 30 s sin cuadros nuevos: se corta
+                if time.time() - t_marca > 1.0:          # «alguien mira»: el detector la da a 30 fps
+                    t_marca = time.time()
+                    try:
+                        with open(MIRANDO_PROFUNDIDAD, "a"):
+                            os.utime(MIRANDO_PROFUNDIDAD)
+                    except OSError:
+                        pass
                 try:
                     mt = os.path.getmtime(PROFUNDIDAD)
                 except OSError:
@@ -384,7 +392,7 @@ class Manejador(BaseHTTPRequestHandler):
                         self.wfile.write(b"--cuadro\r\nContent-Type: image/jpeg\r\nContent-Length: " +
                                          str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
                         self.wfile.flush()
-                time.sleep(0.08)
+                time.sleep(0.01)
         except OSError:
             pass
 

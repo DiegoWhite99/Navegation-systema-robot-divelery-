@@ -38,6 +38,8 @@ calibracion = None  # ídem (modo calibración)
 _cv2 = None
 SHM = os.environ.get("PANEL_SLAM_DIR", "/dev/shm/panel_slam")   # otra carpeta solo en pruebas
 VISTA = SHM + "/vista.ppm"                   # imagen en vivo (la escribe el detector)
+VISTA_JPG = SHM + "/vista.jpg"               # la misma a 30 fps en JPEG, mientras alguien mira
+MIRANDO_CAMARA = SHM + "/mirando_camara"     # lo toca el video: el detector escribe vista.jpg
 PEDIDO_OJOS = SHM + "/pedido_ojos"           # el panel lo lee y enciende la cámara
 ESTADO_WEB = SHM + "/estado.json"            # lo escribe el panel cada 300 ms
 PEDIDOS_DIR = SHM + "/pedidos"               # el panel los atiende
@@ -487,29 +489,52 @@ class Manejador(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def _video(self):
-        """Video en vivo (MJPEG) hasta que el navegador se desconecte."""
+        """Video en vivo (MJPEG) hasta que el navegador se desconecte. A la velocidad de la cámara
+        (vista.jpg, ~30 fps, sin volver a comprimir); si no hay, la vista de 5 Hz (vista.ppm)."""
         self.send_response(200)
         self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=cuadro")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")   # flujo sin largo fijo: no se reutiliza
         self.end_headers()
         self.close_connection = True
-        ultimo = 0.0
+        ultimo, t_marca = 0.0, 0.0
         try:
             while True:
+                ahora = time.time()
+                if ahora - t_marca > 1.0:          # «alguien mira»: el detector escribe vista.jpg
+                    t_marca = ahora
+                    try:
+                        with open(MIRANDO_CAMARA, "a"):
+                            os.utime(MIRANDO_CAMARA)
+                    except OSError:
+                        pass
                 try:
-                    mt = os.path.getmtime(VISTA)
+                    mt_jpg = os.path.getmtime(VISTA_JPG)
                 except OSError:
-                    mt = 0.0
-                if mt != ultimo:
-                    jpg = jpg_de_vista()
-                    if jpg:
-                        ultimo = mt
-                        self.wfile.write(b"--cuadro\r\nContent-Type: image/jpeg\r\n"
-                                         b"Content-Length: " + str(len(jpg)).encode() +
-                                         b"\r\n\r\n" + jpg + b"\r\n")
-                        self.wfile.flush()
-                time.sleep(0.08)
+                    mt_jpg = 0.0
+                jpg, mt = None, 0.0
+                if ahora - mt_jpg < 1.0:           # el video rápido está andando
+                    if mt_jpg != ultimo:
+                        try:
+                            with open(VISTA_JPG, "rb") as f:
+                                jpg = f.read()
+                        except OSError:
+                            jpg = None
+                        mt = mt_jpg
+                else:
+                    try:
+                        mt = os.path.getmtime(VISTA)
+                    except OSError:
+                        mt = 0.0
+                    if mt != ultimo:
+                        jpg = jpg_de_vista()
+                if jpg:
+                    ultimo = mt
+                    self.wfile.write(b"--cuadro\r\nContent-Type: image/jpeg\r\n"
+                                     b"Content-Length: " + str(len(jpg)).encode() +
+                                     b"\r\n\r\n" + jpg + b"\r\n")
+                    self.wfile.flush()
+                time.sleep(0.01)
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
 

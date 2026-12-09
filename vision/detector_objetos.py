@@ -21,6 +21,7 @@ cargar el entorno de ROS 2.
 import colorsys
 import json
 import os
+import threading
 import time
 import unicodedata
 import zlib
@@ -31,7 +32,9 @@ import numpy as np
 import onnxruntime as ort
 import rclpy
 import tf2_ros
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.duration import Duration
+from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.time import Time
@@ -53,6 +56,14 @@ VISTA_TAM = (480, 360)
 # Profundidad a color (cerca = rojo, lejos = azul, sin lectura = gris) para la consola web: JPEG.
 PROFUNDIDAD_JPG = os.path.join(os.path.dirname(VISTA), "profundidad.jpg")
 PROF_MAX_M = 6.0
+# Video en vivo para la consola a la velocidad de la cámara (30 fps), aparte de YOLO (5 Hz): cada
+# cuadro nuevo va en JPEG con los últimos recuadros dibujados encima. robot_web.py lo pasa tal
+# cual (sin volver a comprimir). Mientras nadie mira (sin MIRANDO_* en 3 s) no se hace: ahorra CPU.
+VISTA_JPG = os.path.join(os.path.dirname(VISTA), "vista.jpg")
+MIRANDO_CAMARA = os.path.join(os.path.dirname(VISTA), "mirando_camara")         # lo toca robot_web.py
+MIRANDO_PROFUNDIDAD = os.path.join(os.path.dirname(VISTA), "mirando_profundidad")  # lo toca panel_url.py
+MIRANDO_S = 3.0
+VIDEO_CALIDAD = 75
 CLIP_CUADROS = 4
 CLIP_INTERVALO_S = 1.5
 
@@ -179,15 +190,22 @@ class Detector(Node):
         self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
 
         sd = qos_profile_sensor_data
-        self.create_subscription(Image, "/camera/color/image_raw", self._cb_color, sd)
-        self.create_subscription(Image, "/camera/depth/image_raw", self._cb_prof, sd)
-        self.create_subscription(CameraInfo, "/camera/color/camera_info", self._cb_info, sd)
+        # Las imágenes en su propio grupo: llegan mientras YOLO trabaja (ejecutor de varios hilos),
+        # así el video no se frena cada vez que corre la detección.
+        g_img = MutuallyExclusiveCallbackGroup()
+        self.create_subscription(Image, "/camera/color/image_raw", self._cb_color, sd, callback_group=g_img)
+        self.create_subscription(Image, "/camera/depth/image_raw", self._cb_prof, sd, callback_group=g_img)
+        self.create_subscription(CameraInfo, "/camera/color/camera_info", self._cb_info, sd, callback_group=g_img)
         self.create_subscription(Empty, "/deteccion/reiniciar", self._cb_reiniciar, 10)
         self.pub_img = self.create_publisher(Image, "/deteccion/imagen", 2)
         self.pub_obj = self.create_publisher(String, "/deteccion/objetos", 2)
         self.pub_mk = self.create_publisher(MarkerArray, "/deteccion/marcadores", 2)
 
-        self.create_timer(1.0 / self.hz, self.procesar)
+        self.create_timer(1.0 / self.hz, self.procesar, callback_group=MutuallyExclusiveCallbackGroup())
+        self.cajas = []                  # últimos recuadros [(x1, y1, x2, y2, color, texto)] en la imagen original
+        self.nuevo_color = threading.Event()
+        self.prof_escrita = 0.0          # cuándo escribió profundidad.jpg el hilo de video
+        threading.Thread(target=self._hilo_video, daemon=True).start()
         self.create_timer(1.0, self.publicar_marcadores)
         os.makedirs(os.path.dirname(SALIDA), exist_ok=True)
         os.makedirs(DIR_CLIP, exist_ok=True)
@@ -198,6 +216,7 @@ class Detector(Node):
     # ------------------------------------------------------------ entradas
     def _cb_color(self, msg):
         self.color = msg
+        self.nuevo_color.set()
 
     def _cb_prof(self, msg):
         self.profundidad = msg
@@ -325,6 +344,7 @@ class Detector(Node):
 
         alto, ancho = img.shape[:2]
         en_camara = []
+        cajas = []
         for clase, conf, (x1, y1, x2, y2) in dets:
             u, v = (x1 + x2) / 2, (y1 + y2) / 2
             dist = self.distancia(prof, (x1, y1, x2, y2), img.shape)
@@ -341,11 +361,13 @@ class Detector(Node):
             col = (int(bb * 255), int(gg * 255), int(rr * 255))
             cv2.rectangle(img, (x1, y1), (x2, y2), col, 2)
             texto = f"{sin_tildes(clase)} {conf * 100:.0f}%" + (f" {dist:.1f}m" if dist else "")
+            cajas.append((x1 / ancho, y1 / alto, x2 / ancho, y2 / alto, col, texto))
             (tw, th), _ = cv2.getTextSize(texto, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
             cv2.rectangle(img, (x1, max(0, y1 - th - 8)), (x1 + tw + 6, y1), col, -1)
             cv2.putText(img, texto, (x1 + 3, max(th, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX,
                         0.55, (20, 20, 20), 1, cv2.LINE_AA)
 
+        self.cajas = cajas               # el hilo de video los dibuja en cada cuadro nuevo
         out = Image()
         out.header = msg.header
         out.height, out.width = img.shape[:2]
@@ -356,7 +378,7 @@ class Detector(Node):
         ok, ppm = cv2.imencode(".ppm", cv2.resize(img, VISTA_TAM, interpolation=cv2.INTER_AREA))
         if ok:
             self._escribir(VISTA, ppm.tobytes())
-        if prof is not None:
+        if prof is not None and time.monotonic() - self.prof_escrita > 1.0:   # si no la escribe el video
             self._escribir_profundidad(prof)
 
         confirmados = []
@@ -412,10 +434,58 @@ class Detector(Node):
 
     @staticmethod
     def _escribir(ruta, datos):
-        tmp = f"{ruta}.{os.getpid()}.tmp"   # propio de este proceso: dos detectores no se pisan
+        tmp = f"{ruta}.{os.getpid()}.{threading.get_ident()}.tmp"   # propio de este proceso e hilo: no se pisan
         with open(tmp, "wb") as f:
             f.write(datos)
         os.replace(tmp, ruta)
+
+    # ------------------------------------------------------------ video en vivo (30 fps)
+    @staticmethod
+    def _mirando(marca):
+        try:
+            return time.time() - os.path.getmtime(marca) < MIRANDO_S
+        except OSError:
+            return False
+
+    def _hilo_video(self):
+        """Cada cuadro nuevo de la cámara -> vista.jpg (y profundidad.jpg) mientras alguien mira."""
+        ultimo = None
+        while rclpy.ok():
+            if not self.nuevo_color.wait(0.5):
+                continue
+            self.nuevo_color.clear()
+            msg = self.color
+            if msg is None or msg is ultimo:
+                continue
+            ultimo = msg
+            try:
+                if self._mirando(MIRANDO_CAMARA):
+                    self._escribir_video(msg)
+                prof = self.profundidad
+                if prof is not None and self._mirando(MIRANDO_PROFUNDIDAD):
+                    metros = profundidad_a_metros(prof)
+                    if metros is not None:
+                        self._escribir_profundidad(metros)
+                        self.prof_escrita = time.monotonic()
+            except Exception as e:     # el video nunca tumba al detector
+                self.get_logger().warn(f"Video en vivo: {e}", throttle_duration_sec=10.0)
+
+    def _escribir_video(self, msg):
+        img = imagen_a_bgr(msg)
+        if img is None:
+            return
+        img = cv2.resize(img, VISTA_TAM, interpolation=cv2.INTER_AREA)
+        w, h = VISTA_TAM
+        for x1, y1, x2, y2, col, texto in self.cajas:
+            a, b, c, d = int(x1 * w), int(y1 * h), int(x2 * w), int(y2 * h)
+            cv2.rectangle(img, (a, b), (c, d), col, 2)
+            (tw, th), _ = cv2.getTextSize(texto, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
+            cv2.rectangle(img, (a, max(0, b - th - 6)), (a + tw + 6, b), col, -1)
+            cv2.putText(img, texto, (a + 3, max(th, b - 4)), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.45, (20, 20, 20), 1, cv2.LINE_AA)
+        ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, VIDEO_CALIDAD])
+        if ok:
+            self._escribir(VISTA_JPG, jpg.tobytes())
 
     def _escribir_profundidad(self, prof):
         valida = (prof > 0.2) & (prof < PROF_MAX_M + 2)
@@ -470,8 +540,10 @@ class Detector(Node):
 def main():
     rclpy.init()
     nodo = Detector()
+    ejecutor = MultiThreadedExecutor(num_threads=3)   # imágenes y YOLO en paralelo
+    ejecutor.add_node(nodo)
     try:
-        rclpy.spin(nodo)
+        ejecutor.spin()
     except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
         pass
     finally:

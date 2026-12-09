@@ -65,13 +65,13 @@
     if (!e || !m.conectada) {
       $('sEnlaceNum').innerHTML = ['Mediana', 'p95', 'Máximo', 'Pérdida'].map(n => `<div><small>${n}</small><b>—</b></div>`).join('');
       $('sEnlace').innerHTML = `<dt>Estado</dt><dd style="color:var(--mal)">${esc(m ? m.error || 'sin conexión' : 'sin servicio de motores')}</dd>`;
-      $('sCalidad').style.width = '0'; $('sCalidadTxt').textContent = 'sin enlace'; return;
+      $('sCalidad').style.width = '0'; $('sCalidadTxt').textContent = 'Sin comunicación'; return;
     }
     const ms = v => v == null ? '—' : `${Math.round(v)}<small> ms</small>`;
     $('sEnlaceNum').innerHTML = `<div><small>Mediana</small><b>${ms(e.p50_ms)}</b></div><div><small>p95</small><b>${ms(e.p95_ms)}</b></div>
       <div><small>Máximo</small><b>${ms(e.max_ms)}</b></div><div><small>Pérdida</small><b>${e.perdida_pct ?? '—'}<small> %</small></b></div>`;
     $('sEnlace').innerHTML = `
-      <dt>Estado</dt><dd>${{ok: 'bien', lento: `lento · velocidad máx. ${e.vel_max} %`, caido: 'caído · no se deja mover'}[e.estado] || e.estado}</dd>
+      <dt>Estado</dt><dd style="color:var(--${{ok: 'ok', lento: 'aviso', caido: 'mal'}[e.estado] || 'texto'})"><b>${{ok: 'Comunicación estable', lento: `Comunicación inestable · velocidad máx. ${e.vel_max} %`, caido: 'Sin comunicación · no se deja mover'}[e.estado] || e.estado}</b></dd>
       <dt>Conexión</dt><dd>${m.transporte === 'cable' ? 'cable USB aislado (ADuM3160)' : 'WiFi'}</dd>
       <dt>Dónde</dt><dd>${esc(m.puerto)}</dd>
       <dt>Firmware</dt><dd>v${esc(e.firmware)}${e.mide_cada_orden ? '' : ' (mide con un STATUS a la vez)'}</dd>

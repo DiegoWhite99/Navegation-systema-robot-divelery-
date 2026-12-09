@@ -91,14 +91,16 @@ addEventListener('hashchange', () => irA(location.hash));
 
 // ------------------------------------------------------------------ barra superior
 const NIVEL_ENLACE = {ok: 'ok', lento: 'aviso', caido: 'mal'};
+// Lo que dice el enlace con la ESP32 en palabras (los ms van en el título del chip y en Salud).
+const FRASE_ENLACE = {ok: 'comunicación estable', lento: 'comunicación inestable', caido: 'sin comunicación'};
 function pintarBarra() {
   const m = RD.motores, c = RD.consola, a = RD.agente;
   const e = m && m.enlace;
   let nivel = 'mal', texto = 'sin servicio de motores';
   if (m && !RD.sinApi) {
     if (!m.conectada) { nivel = 'aviso'; texto = 'ESP32 sin conexión'; }
-    else if (e && e.estado === 'lento') { nivel = 'aviso'; texto = `enlace lento · máx ${e.vel_max} %`; }
-    else if (e && e.estado === 'caido') { nivel = 'mal'; texto = 'enlace caído'; }
+    else if (e && e.estado === 'lento') { nivel = 'aviso'; texto = `comunicación inestable · máx ${e.vel_max} %`; }
+    else if (e && e.estado === 'caido') { nivel = 'mal'; texto = 'sin comunicación con la ESP32'; }
     else { nivel = 'ok'; texto = a && a.vivo ? 'explorando solo' : c && c.mapeando ? 'mapeando' : Manejo.manejando ? 'manejando' : 'listo'; }
   }
   $('puntoRobot').className = 'punto ' + nivel;
@@ -110,13 +112,13 @@ function pintarBarra() {
   if (m && m.conectada && e) {
     const ms = e.p95_ms ?? e.ultimo_ms;
     ce.className = 'chip ' + (NIVEL_ENLACE[e.estado] || '');
-    ce.querySelector('span').textContent = e.estado === 'caido' ? (cable ? 'cable: caído' : 'caído')
-      : (cable ? 'cable · ' : '') + (ms != null ? Math.round(ms) + ' ms' : '…');
-    ce.title = (cable ? 'Enlace con la ESP32 por cable USB aislado: ' : 'Enlace con la ESP32 por WiFi: ') + e.estado +
+    ce.querySelector('span').textContent = (FRASE_ENLACE[e.estado] || e.estado) + (cable ? ' · cable' : ' · WiFi');
+    ce.title = (cable ? 'Enlace con la ESP32 por cable USB aislado: ' : 'Enlace con la ESP32 por WiFi: ') + (FRASE_ENLACE[e.estado] || e.estado) +
+      (ms != null ? ` · ida y vuelta ${Math.round(ms)} ms` : '') +
       (e.p50_ms != null ? ` · mediana ${e.p50_ms} ms · p95 ${e.p95_ms} ms` : '') +
       (e.perdida_pct != null ? ` · pérdida ${e.perdida_pct} %` : '') + (e.firma && !cable ? ' · órdenes firmadas' : '');
   } else {
-    ce.className = 'chip mal'; ce.querySelector('span').textContent = cable ? 'cable: ESP32' : 'ESP32';
+    ce.className = 'chip mal'; ce.querySelector('span').textContent = 'sin comunicación' + (cable ? ' · cable' : '');
     ce.title = (m && m.error) || 'La ESP32 no responde';
   }
   // mapeo
