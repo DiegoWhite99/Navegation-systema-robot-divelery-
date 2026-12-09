@@ -412,7 +412,7 @@ class Detector(Node):
 
     @staticmethod
     def _escribir(ruta, datos):
-        tmp = ruta + ".tmp"
+        tmp = f"{ruta}.{os.getpid()}.tmp"   # propio de este proceso: dos detectores no se pisan
         with open(tmp, "wb") as f:
             f.write(datos)
         os.replace(tmp, ruta)

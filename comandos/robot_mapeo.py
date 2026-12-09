@@ -228,6 +228,7 @@ class Mapeo:
         self.procs = {}                 # clave -> Popen (en su propio grupo de procesos)
         self.esperados = set()          # claves que se están cerrando a propósito
         self.camara_lista = False
+        self.ojos_encendiendo = False   # la cámara + detector se están encendiendo (pedido_ojos)
         self.sesion = None              # {"tipo", "base", "db", "nombre", "inicio", ...}
         self.guardando = False
         self.respuesta = None
@@ -374,18 +375,22 @@ class Mapeo:
 
     def encender_ojos(self):
         """La web pidió ver la cámara: cámara + detector (como el panel)."""
-        if self.vivo("detector"):
-            return
+        if self.vivo("detector") or self.ojos_encendiendo:
+            return                       # ya está o ya se está encendiendo: no lanzar un segundo detector
         if not self.encender_camara():
             self.responder("La cámara Orbbec no está conectada (USB 3, puerto azul).", False)
             return
+        self.ojos_encendiendo = True
 
         def hilo():
-            if self.esperar_camara():
-                self.lanzar_detector()
-            else:
-                self.responder("La cámara no respondió. Desconéctala, conéctala y reintenta.",
-                               False)
+            try:
+                if self.esperar_camara():
+                    self.lanzar_detector()
+                else:
+                    self.responder("La cámara no respondió. Desconéctala, conéctala y reintenta.",
+                                   False)
+            finally:
+                self.ojos_encendiendo = False
         threading.Thread(target=hilo, daemon=True).start()
 
     # ------------------------------------------------------------ Cosmos
@@ -834,9 +839,10 @@ class Mapeo:
         log(("✓ " if ok else "✗ ") + texto)
 
     def atender_pedidos(self):
-        if not os.path.isdir(P.PEDIDOS_DIR):
-            return
-        for nombre in sorted(os.listdir(P.PEDIDOS_DIR)):
+        # Sin la carpeta pedidos/ (nadie pidió nada desde que se prendió la Orin) igual hay que
+        # mirar pedido_ojos: antes se salía aquí y la cámara no se encendía desde la consola.
+        nombres = sorted(os.listdir(P.PEDIDOS_DIR)) if os.path.isdir(P.PEDIDOS_DIR) else []
+        for nombre in nombres:
             if nombre.endswith(".tmp"):
                 continue
             ruta = os.path.join(P.PEDIDOS_DIR, nombre)
