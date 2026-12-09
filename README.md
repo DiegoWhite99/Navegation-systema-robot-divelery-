@@ -19,7 +19,7 @@ Robot de reparto autónomo sobre una **NVIDIA Jetson Orin Nano Super 8 GB** con 
 | Enlace Orin ↔ ESP32 **por cable** (ADuM3160) | **mediana 9.2 ms · p95 9.7 ms · máx. 12.5 ms · 0 % de pérdida** | medición del puente, 589 respuestas (9-dic-2026) |
 | Enlace Orin ↔ ESP32 por WiFi (antes) | mediana 35 ms · p95 149 ms · máx. 278 ms · 0 % de pérdida | `prueba_enlace 30` en la WiFi del lugar (4-dic-2026) |
 | Meta del enlace | **< 1 s ✓** (enlace «ok» si p95 < 150 ms) | ídem |
-| Video en vivo de la cámara | **~25 fps** (la cámara da 25.6); con una red lenta simulada de 120 KB/s, **24.5 fps** | consola 6080, calidad adaptable (9-dic-2026) |
+| Video en vivo de la cámara | **~25 cuadros por segundo** (la cámara da 25.6); con una red lenta simulada (120 KB/s), **24.5** en calidad baja | consola 6080 (9-dic-2026) |
 | Costo de un mapeo 2D (LIDAR) | **0.49 GB de RAM · 52 % de CPU** (medio núcleo) | `medir_mapeo.py`, sin el driver del sensor |
 | Costo de un mapeo 3D (cámara) | **1.31 GB de RAM · 151 % de CPU** (1.5 núcleos) | ídem |
 | Error del mapa 2D con el robot en movimiento | **~50 cm → 8–10 cm** | simulación (`probar_mapeo2d.py`), odometría con `icp_odometry` |
@@ -51,15 +51,31 @@ La causa era la búsqueda de la IMU: el firmware la reintentaba cada 2 s con pau
 
 Por cable, la ESP32 y el chip USB (CH340) hablan por un puerto serie. A 115200 baudios cada `STATUS` (~520 caracteres de telemetría) tardaba **~45 ms** solo en transmitirse. A **921600 baudios** la ida y vuelta quedó en **9 ms** y casi sin variación (p95 9.7 ms). Si la placa tiene un firmware anterior, el puente vuelve solo a 115200.
 
-### Video en vivo: al ritmo de la red
+### Cámara: qué se arregló y cómo leer el video
 
-La cámara entrega ~25 fps, y el video de la consola ya no sale del ciclo de YOLO (5 Hz): un hilo aparte manda cada cuadro con los últimos recuadros dibujados. La WiFi del lugar dejaba pasar menos de 1 Mbps con ~300 ms de retardo, y el video de ~3.8 Mbps se atascaba. Por eso la consola:
+**Qué se arregló (9-dic-2026):**
 
-- manda **solo el cuadro más nuevo**, y cuando la red ya entregó el anterior (cola del socket, `TIOCOUTQ`): nunca se atrasa ni satura la WiFi;
-- **adapta la calidad y el tamaño** para mantener los fps, y los sube cuando la red mejora (los fps reales van en una esquina del video);
-- **reconecta sola** si el video queda congelado 3 s (por ejemplo, tras reiniciar un servicio).
+| Problema | Causa | Ahora |
+|---|---|---|
+| El botón «Encender cámara» no hacía nada | El servicio de mapeo no revisaba ese pedido si, al prender la Orin, aún no existía la carpeta de pedidos | La cámara enciende al primer clic |
+| A veces el detector se caía | Pedir la cámara dos veces seguidas lanzaba dos detectores que chocaban | Solo arranca uno |
+| El video iba a 5 cuadros por segundo | El video salía del mismo ciclo que el detector de objetos (YOLO, 5 veces por segundo) | El video va aparte, a **~25 cuadros por segundo** (lo máximo que da la cámara) |
+| El video se congelaba o se atrasaba | La WiFi del lugar deja pasar menos de 1 Mbps, y el video pedía ~3.8 Mbps | El video se ajusta a la red (ver abajo) |
 
-El mapeo no usa ese video: RTAB-Map toma la cámara completa (640×480, color y profundidad) dentro de la Orin, sin pasar por la red.
+**Cómo se ajusta a la red:** la consola manda siempre el cuadro **más nuevo**, nunca uno atrasado. Si la red no alcanza, primero baja la nitidez de la imagen para no perder fluidez; cuando la red mejora, la vuelve a subir. Si el video se queda quieto 3 segundos, se reconecta solo.
+
+**Qué dice la esquina inferior izquierda del video:**
+
+| Mensaje | Qué significa |
+|---|---|
+| `25 fps - calidad alta` | Todo bien: la imagen llega fluida y nítida |
+| `25 fps - calidad media - red lenta` | La red está justa: la imagen se ve algo menos nítida para seguir fluida |
+| `25 fps - calidad baja - red muy lenta` | La red está muy mal: imagen más pequeña y borrosa, pero en tiempo real |
+| El número de fps baja de 15 | Ni con calidad baja alcanza la red: acercar el router o usar el PC por cable de red |
+
+**fps** = cuadros (imágenes) por segundo. Con 25 el movimiento se ve fluido; con menos de 10 se ve a saltos.
+
+**El mapeo no depende de esto.** La calidad que ves en la consola solo afecta lo que llega a tu PC. El mapa 3D (RTAB-Map) usa la cámara completa (color y profundidad, 640 × 480) dentro de la Orin, sin pasar por la WiFi.
 
 ### Lo que cambió con cada mejora
 
@@ -268,7 +284,7 @@ Primer objetivo antes de F1–F7: con el hardware de hoy y **solo la cámara**, 
 | **D · Repetir la ruta** | Seguidor *pure pursuit* sobre RTAB-Map en modo localización, con guardianes a bordo | ❌ Pendiente |
 | **E · Repartir CPU y GPU** | Medir, pasar trabajo a la GPU con CuPy y fijar núcleos; sin salir del modo 15 W | ❌ Pendiente |
 
-También quedó resuelto: la cámara se enciende desde la consola, sin detectores duplicados, y el video en vivo va a ~25 fps.
+También quedó resuelto: la cámara enciende desde la consola y el video va a ~25 cuadros por segundo (ver «Cámara: qué se arregló y cómo leer el video»).
 
 ---
 

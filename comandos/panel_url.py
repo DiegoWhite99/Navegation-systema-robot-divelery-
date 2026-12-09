@@ -56,6 +56,9 @@ COLA_MAX = 24 * 1024
 # Calidad adaptable: si la red no alcanza (pocos fps y cuadros esperando), se baja la calidad y luego
 # el tamaño para mantener los fps; con la red holgada se sube. (ancho, calidad JPEG); 0 = como viene.
 NIVELES_VIDEO = [(0, 0), (480, 55), (360, 55), (360, 40), (240, 55), (240, 35)]
+# Lo que dice la esquina del video en cada nivel (palabras, no píxeles: «240px» confundía; solo ASCII).
+CALIDAD_VIDEO = ["calidad alta", "calidad alta", "calidad media - red lenta", "calidad media - red lenta",
+                 "calidad baja - red muy lenta", "calidad baja - red muy lenta"]
 FPS_META = 22
 LIDAR = os.path.join(SHM, "lidar.json")              # puntos del LIDAR en vivo (vision/mapa_web.py)
 MAX_CUERPO_API = 65536       # la API de los motores acepta hasta esto
@@ -173,8 +176,8 @@ def esc(texto):
 _cv2 = None
 
 
-def adaptar_cuadro(jpg, nivel, fps):
-    """El cuadro al tamaño y calidad del nivel, con los fps que llegan en una esquina (None si no se puede)."""
+def adaptar_cuadro(jpg, nivel, fps, calidad_txt):
+    """El cuadro al tamaño y calidad del nivel, con «24 fps · calidad alta» en una esquina (None si no se puede)."""
     global _cv2
     ancho, calidad = nivel
     try:
@@ -188,7 +191,7 @@ def adaptar_cuadro(jpg, nivel, fps):
             return None
         if ancho and img.shape[1] > ancho:
             img = _cv2.resize(img, (ancho, round(img.shape[0] * ancho / img.shape[1])), interpolation=_cv2.INTER_AREA)
-        texto = f"{fps:.0f} fps" + (f" · {img.shape[1]}px" if ancho else "")
+        texto = f"{fps:.0f} fps - {calidad_txt}"   # OpenCV solo dibuja ASCII
         escala = 0.4 if img.shape[1] >= 360 else 0.33
         y = img.shape[0] - 6
         _cv2.putText(img, texto, (6, y), _cv2.FONT_HERSHEY_SIMPLEX, escala, (0, 0, 0), 3, _cv2.LINE_AA)
@@ -488,7 +491,7 @@ class Manejador(BaseHTTPRequestHandler):
                     except OSError:
                         jpg = b""
                     if jpg:
-                        jpg = adaptar_cuadro(jpg, NIVELES_VIDEO[nivel], fps) or jpg
+                        jpg = adaptar_cuadro(jpg, NIVELES_VIDEO[nivel], fps, CALIDAD_VIDEO[nivel]) or jpg
                         n_eval += 1
                         ultimo, quieto = mt, time.monotonic()
                         self.wfile.write(b"--cuadro\r\nContent-Type: image/jpeg\r\nContent-Length: " +
