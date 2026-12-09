@@ -1,0 +1,13 @@
+#!/bin/bash
+# Comparte la pantalla REAL del robot por VNC SOLO dentro de la Orin (127.0.0.1:5900).
+# Desde fuera se entra por xrdp (puerto 3389, Escritorio remoto de Windows), que pide la clave.
+# Lo corre el servicio de usuario robot-pantalla.service (se reinicia solo si se cae).
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+PASS=$HOME/.config/robot_delivery/vnc.pass
+d=$(systemctl --user show-environment 2>/dev/null | sed -n 's/^DISPLAY=//p')
+x=$(systemctl --user show-environment 2>/dev/null | sed -n 's/^XAUTHORITY=//p')
+[[ "$d" == :* ]] || d=":$(ls /tmp/.X11-unix/ 2>/dev/null | sed -n 's/^X//p' | head -1)"
+[ -f "$x" ] || x=$XDG_RUNTIME_DIR/gdm/Xauthority
+DISPLAY=$d XAUTHORITY=$x xprop -root >/dev/null 2>&1 || { echo "sin pantalla todavía ($d)"; exit 1; }
+exec x11vnc -display "$d" -auth "$x" -localhost -rfbport 5900 -rfbauth "$PASS" \
+  -forever -shared -noxdamage -repeat -nowf -noscr -cursor arrow -quiet

@@ -1,0 +1,489 @@
+==================================================================
+ MANUAL DE INSTALACION DE ROS 2 (Jazzy Jalisco) - Jetson / Ubuntu 24.04
+==================================================================
+Fecha del manual: 2026-08-19
+Equipo destino  : Jetson (kernel tegra), Ubuntu 24.04.4 LTS (Noble), aarch64
+Carpeta de trabajo: ~/Documents/ROS/
+
+------------------------------------------------------------------
+POR QUE ROS 2 Y NO ROS 1
+------------------------------------------------------------------
+ROS 1 (Noetic) solo tiene soporte oficial hasta Ubuntu 20.04.
+Este equipo tiene Ubuntu 24.04, por lo que la unica opcion nativa
+y soportada es ROS 2 Jazzy Jalisco, que es ademas la version LTS
+(soporte oficial hasta mayo de 2029).
+
+Si en algun momento necesitas ROS 1 especificamente (por ejemplo,
+por un paquete viejo que no tiene version ROS 2), la alternativa es
+correrlo dentro de un contenedor Docker con Ubuntu 20.04. Eso no se
+cubre en este manual, pero se puede hacer si lo necesitas.
+
+------------------------------------------------------------------
+ANTES DE EMPEZAR
+------------------------------------------------------------------
+- Necesitas permisos de sudo (contraseña de administrador) en este
+  equipo. El asistente NO tiene esa contraseña, asi que estos pasos
+  los debes ejecutar tu mismo en una terminal.
+- Espacio en disco disponible detectado: ~60 GB libres (suficiente,
+  ROS 2 Jazzy desktop ocupa unos 3-4 GB).
+- Conexion a internet activa.
+
+Ya se preparo para ti:
+  1. La carpeta de workspace: ~/Documents/ROS/ros2_ws/src
+  2. Un script automatico:    ~/Documents/ROS/install_ros2.sh
+
+Puedes usar el script automatico (opcion A) o seguir los pasos
+manuales uno por uno (opcion B). Ambos hacen lo mismo.
+
+==================================================================
+ OPCION A: INSTALACION AUTOMATICA (recomendada)
+==================================================================
+1. Abre una terminal.
+2. Ejecuta:
+     cd ~/Documents/ROS
+     sudo bash install_ros2.sh
+3. Ingresa tu contraseña cuando se pida.
+4. Espera a que termine (puede tardar varios minutos segun tu
+   conexion a internet).
+5. Cuando termine, ve directo a la seccion "CONFIGURAR EL ENTORNO"
+   mas abajo (paso 7 en adelante).
+
+==================================================================
+ OPCION B: INSTALACION MANUAL, PASO A PASO
+==================================================================
+
+PASO 1 - Configurar el idioma (locale)
+----------------------------------------
+sudo apt update
+sudo apt install -y locales
+sudo locale-gen en_US en_US.UTF-8
+sudo update-locale LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8
+
+PASO 2 - Habilitar el repositorio "Universe" de Ubuntu
+--------------------------------------------------------
+sudo apt install -y software-properties-common
+sudo add-apt-repository universe -y
+
+PASO 3 - Agregar el repositorio APT oficial de ROS 2
+--------------------------------------------------------
+sudo apt update
+sudo apt install -y curl gnupg2
+
+export ROS_APT_SOURCE_VERSION=$(curl -s https://api.github.com/repos/ros-infrastructure/ros-apt-source/releases/latest | grep -F "tag_name" | awk -F\" '{print $4}')
+
+curl -L -o /tmp/ros2-apt-source.deb "https://github.com/ros-infrastructure/ros-apt-source/releases/download/${ROS_APT_SOURCE_VERSION}/ros2-apt-source_${ROS_APT_SOURCE_VERSION}.$(. /etc/os-release && echo $VERSION_CODENAME)_all.deb"
+
+sudo apt install -y /tmp/ros2-apt-source.deb
+
+PASO 4 - Instalar ROS 2 Jazzy (version desktop, incluye RViz, demos, etc.)
+-----------------------------------------------------------------------------
+sudo apt update
+sudo apt upgrade -y
+sudo apt install -y ros-jazzy-desktop
+
+(Si tu equipo es limitado en espacio/recursos y solo necesitas lo
+basico sin herramientas graficas, puedes instalar en su lugar:
+   sudo apt install -y ros-jazzy-ros-base
+)
+
+PASO 5 - Instalar herramientas de desarrollo
+-----------------------------------------------
+sudo apt install -y python3-colcon-common-extensions python3-rosdep python3-argcomplete
+
+PASO 6 - Inicializar rosdep (gestor de dependencias de paquetes ROS)
+-------------------------------------------------------------------------
+sudo rosdep init
+rosdep update
+
+==================================================================
+ CONFIGURAR EL ENTORNO (aplica para opcion A y B)
+==================================================================
+
+PASO 7 - Cargar ROS 2 automaticamente en cada terminal nueva
+------------------------------------------------------------------
+echo "source /opt/ros/jazzy/setup.bash" >> ~/.bashrc
+source ~/.bashrc
+
+PASO 8 - Crear y compilar tu workspace de trabajo
+------------------------------------------------------
+La carpeta ya existe en: ~/Documents/ROS/ros2_ws/src
+
+cd ~/Documents/ROS/ros2_ws
+colcon build
+echo "source ~/Documents/ROS/ros2_ws/install/setup.bash" >> ~/.bashrc
+source ~/.bashrc
+
+(Aqui es donde iras poniendo tus paquetes/proyectos ROS 2 dentro
+de la carpeta "src".)
+
+==================================================================
+ PASO 9 - VERIFICAR QUE LA INSTALACION FUNCIONA
+==================================================================
+Abre DOS terminales distintas.
+
+Terminal 1 (nodo que "habla"):
+   ros2 run demo_nodes_cpp talker
+
+Terminal 2 (nodo que "escucha"):
+   ros2 run demo_nodes_py listener
+
+Si ves mensajes tipo "I heard: [Hello World: N]" en la Terminal 2,
+la instalacion quedo correcta.
+
+Tambien puedes revisar la version instalada con:
+   ros2 doctor --report
+   printenv ROS_DISTRO      -> deberia mostrar "jazzy"
+
+==================================================================
+ SOLUCION DE PROBLEMAS COMUNES
+==================================================================
+- "ros2: command not found"
+    -> No se cargo el setup.bash. Ejecuta:
+       source /opt/ros/jazzy/setup.bash
+
+- Error de GPG / clave del repositorio al hacer "apt update"
+    -> Revisa que el archivo .deb del PASO 3 se haya instalado bien:
+       apt list --installed | grep ros2-apt-source
+
+- "colcon: command not found"
+    -> Falta instalar: sudo apt install -y python3-colcon-common-extensions
+
+- Problemas de red/DDS entre varios equipos ROS 2 en la misma red
+    -> Revisar que todos usen el mismo ROS_DOMAIN_ID:
+       export ROS_DOMAIN_ID=0   (agregar a ~/.bashrc si se requiere)
+
+==================================================================
+ ACTUALIZACION 2026-08-19: SLAM TOOLBOX INSTALADO Y CONFIGURADO
+==================================================================
+Estado verificado antes de este paso:
+  - ROS 2 Jazzy: YA estaba instalado (294 paquetes ros-jazzy-*).
+  - Sin embargo faltaba el "source" en ~/.bashrc, asi que el
+    asistente lo agrego automaticamente (no requiere sudo):
+      source /opt/ros/jazzy/setup.bash
+      [ -f ~/Documents/ROS/ros2_ws/install/setup.bash ] && source ~/Documents/ROS/ros2_ws/install/setup.bash
+  - colcon y rosdep ya estaban instalados.
+
+------------------------------------------------------------------
+PASO 10 - Instalar SLAM Toolbox
+------------------------------------------------------------------
+Se creo el script: ~/Documents/ROS/install_slam_toolbox.sh
+Ejecutalo tu mismo (requiere sudo, el asistente no tiene la clave):
+
+    cd ~/Documents/ROS
+    sudo bash install_slam_toolbox.sh
+
+Esto instala el paquete del sistema: ros-jazzy-slam-toolbox
+
+Si prefieres el comando manual sin el script:
+    sudo apt update
+    sudo apt install -y ros-jazzy-slam-toolbox
+
+------------------------------------------------------------------
+PASO 11 - Paquete de configuracion "slam_toolbox_bringup"
+------------------------------------------------------------------
+Se creo un paquete ROS 2 propio dentro del workspace, para no
+depender de los ejemplos por defecto de slam_toolbox y poder
+ajustar los parametros al robot real. Ubicacion:
+
+  ~/Documents/ROS/ros2_ws/src/slam_toolbox_bringup/
+    |- package.xml
+    |- CMakeLists.txt
+    |- config/mapper_params_online_async.yaml   (parametros de SLAM)
+    |- launch/online_async_launch.py            (launch file)
+
+Este paquete YA fue compilado con exito (colcon build) usando:
+
+    cd ~/Documents/ROS/ros2_ws
+    source /opt/ros/jazzy/setup.bash
+    colcon build --packages-select slam_toolbox_bringup
+
+IMPORTANTE - Revisar/ajustar en config/mapper_params_online_async.yaml:
+    odom_frame: odom
+    map_frame: map
+    base_frame: base_footprint   <- cambia si tu robot usa otro frame (ej: base_link)
+    scan_topic: /scan            <- cambia si tu laser publica en otro topico
+    mode: mapping                <- cambia a "localization" para usar un mapa ya hecho
+
+Estos valores son los tipicos (estilo TurtleBot3). Como aun no se
+especifico el robot/sensor real de este proyecto, se dejaron estos
+valores por defecto: AJUSTALOS antes de usar SLAM Toolbox con el
+robot fisico o el simulador que estes usando.
+
+------------------------------------------------------------------
+PASO 12 - Como ejecutar SLAM Toolbox (una vez instalado el paso 10)
+------------------------------------------------------------------
+1. Asegurate de tener el robot (o el simulador) publicando:
+     - El topico del laser (por defecto: /scan)
+     - Las transformadas TF: base_footprint -> odom
+2. En una terminal:
+     source ~/.bashrc
+     ros2 launch slam_toolbox_bringup online_async_launch.py
+
+3. (Opcional) Para ver el mapa en construccion, en otra terminal:
+     rviz2
+   y agrega el display "Map" con el topico /map, y el display
+   "LaserScan" con el topico /scan.
+
+4. Para guardar el mapa generado a disco:
+     ros2 run nav2_map_server map_saver_cli -f ~/Documents/ROS/mi_mapa
+
+   (Esto crea mi_mapa.pgm y mi_mapa.yaml en esa carpeta. Requiere
+   tener instalado ros-jazzy-nav2-map-server; si no lo tienes:
+   sudo apt install -y ros-jazzy-nav2-map-server)
+
+------------------------------------------------------------------
+PASO 13 - Modo localizacion (usar un mapa ya guardado, sin remapear)
+------------------------------------------------------------------
+En config/mapper_params_online_async.yaml cambia:
+     mode: localization
+Y al lanzar, indicale el mapa guardado:
+     ros2 launch slam_toolbox_bringup online_async_launch.py \
+       params_file:=/ruta/a/tu/config_localization.yaml
+
+(Se recomienda tener un yaml de parametros separado para
+localizacion, copiando el actual y solo cambiando "mode".)
+
+==================================================================
+ ACTUALIZACION 2026-08-19 (continuacion): PRUEBA Y CORRECCION
+==================================================================
+Se confirmo que ros-jazzy-slam-toolbox quedo instalado:
+    dpkg -l | grep slam-toolbox
+    -> ros-jazzy-slam-toolbox 2.8.5-1noble.20260614.104642 arm64
+
+PROBLEMA ENCONTRADO al probar el launch file:
+  El nodo async_slam_toolbox_node es un "lifecycle node" (nodo con
+  ciclo de vida: unconfigured -> inactive -> active). El launch file
+  original que se creo en el PASO 11 usaba un Node normal en vez de
+  LifecycleNode, y no disparaba las transiciones de configuracion
+  y activacion. Resultado: el nodo se quedaba en estado
+  "unconfigured" para siempre, sin suscribirse a /scan ni publicar
+  /map, aunque el proceso arrancaba sin errores (por eso no se veia
+  facil el problema a simple vista).
+
+  Se pudo comprobar manualmente con:
+    ros2 lifecycle get /slam_toolbox        -> devolvia "unconfigured"
+    ros2 lifecycle set /slam_toolbox configure
+    ros2 lifecycle set /slam_toolbox activate
+  Con esto si activaba, pero habria que hacerlo a mano cada vez.
+
+SOLUCION APLICADA:
+  Se reemplazo launch/online_async_launch.py para que use
+  LifecycleNode (en vez de Node) y se agregaron los "event handlers"
+  que disparan automaticamente CONFIGURE y luego ACTIVATE apenas
+  arranca el nodo (mismo patron que usa el launch file oficial de
+  slam_toolbox en /opt/ros/jazzy/share/slam_toolbox/launch/
+  online_async_launch.py). Se agregaron ademas dos argumentos
+  nuevos de launch:
+    autostart              (default: true)  -> autoactivar el nodo
+    use_lifecycle_manager  (default: false) -> ponlo en "true" solo
+        si vas a usar un lifecycle_manager externo (por ejemplo el
+        de Nav2) para controlar el arranque/parada del nodo.
+
+VERIFICACION FINAL (ya realizada, resultado OK):
+  cd ~/Documents/ROS/ros2_ws
+  source /opt/ros/jazzy/setup.bash
+  source install/setup.bash
+  ros2 launch slam_toolbox_bringup online_async_launch.py
+
+  Resultado observado:
+    [INFO] [slam_toolbox]: Configuring
+    [INFO] [slam_toolbox]: Activating
+    ros2 lifecycle get /slam_toolbox  -> "active [3]"
+
+  Topicos publicados/suscritos confirmados con "ros2 topic list"
+  y "ros2 node info /slam_toolbox":
+    Publica : /map, /map_metadata, /pose,
+              /slam_toolbox/graph_visualization,
+              /slam_toolbox/scan_visualization
+    Suscribe: /scan, /tf, /tf_static, /slam_toolbox/feedback
+
+  Es decir: la configuracion quedo funcional y lista para recibir
+  datos reales de un laser/robot. No se probo con datos reales de
+  laser porque este equipo aun no tiene un sensor/robot conectado
+  ni un bag/simulador publicando en /scan; en cuanto conectes el
+  robot o el simulador, solo falta lanzar el comando de arriba.
+
+==================================================================
+ ACTUALIZACION 2026-08-19 (continuacion): LIDAR 2D ENCONTRADO
+==================================================================
+BUSQUEDA DEL LIDAR:
+  Se reviso lsusb y /dev/tty* y se encontro:
+    /dev/ttyUSB0 -> chip "CP2102 USB to UART Bridge Controller"
+                    (Silicon Labs, idVendor=10c4, idProduct=ea60)
+
+  Este chip es el que usan los LIDAR RPLIDAR (Slamtec) para
+  conectarse por USB. El usuario "robotic" ya pertenece al grupo
+  "dialout", asi que tiene permiso de lectura/escritura sobre
+  /dev/ttyUSB0 sin pasos adicionales.
+
+  El driver correspondiente en los repos de ROS 2 Jazzy es:
+    ros-jazzy-rplidar-ros  (soporta RPLIDAR A1/A2/A3/S1)
+
+  NOTA: no se identifico el modelo exacto (A1, A2, A3 o S1) porque
+  el driver aun no estaba instalado. La diferencia principal entre
+  modelos es el "baudrate":
+    - RPLIDAR A1            -> 115200  (valor por defecto usado aqui)
+    - RPLIDAR A2 / A3 / S1  -> 256000
+  Si al lanzar el driver (paso siguiente) ves errores tipo
+  "Error, operation time out" o no aparecen datos en /scan, lo mas
+  probable es que el baudrate este mal. Cambialo asi:
+    ros2 launch slam_toolbox_bringup bringup_launch.py serial_baudrate:=256000
+
+------------------------------------------------------------------
+PASO 14 - Instalar el driver del LIDAR y el guardador de mapas
+------------------------------------------------------------------
+Script creado: ~/Documents/ROS/install_rplidar.sh
+Ejecutalo tu mismo (requiere sudo):
+
+    cd ~/Documents/ROS
+    sudo bash install_rplidar.sh
+
+Esto instala:
+    ros-jazzy-rplidar-ros      (driver del LIDAR)
+    ros-jazzy-nav2-map-server  (para poder guardar el mapa a disco)
+
+------------------------------------------------------------------
+PASO 15 - Que se agrego al paquete slam_toolbox_bringup
+------------------------------------------------------------------
+  launch/bringup_launch.py   -> NUEVO. Lanza TODO junto:
+      1. El nodo del LIDAR (rplidar_node) leyendo /dev/ttyUSB0
+      2. Una transformada fija base_footprint -> laser (el laser
+         esta montado 0.1 m arriba del centro de la base; ajusta
+         ese numero en el archivo si tu LIDAR esta en otra posicion)
+      3. Una transformada fija odom -> base_footprint (PLACEHOLDER,
+         ver aviso importante mas abajo)
+      4. slam_toolbox (online_async_launch.py, el que ya probamos)
+
+  rviz/slam_view.rviz        -> NUEVO. Vista de RViz2 lista con los
+      displays Map, LaserScan y TF, para ver el mapa mientras se
+      construye.
+
+  Se recompilo el paquete sin errores:
+      cd ~/Documents/ROS/ros2_ws
+      colcon build --packages-select slam_toolbox_bringup
+
+AVISO IMPORTANTE SOBRE LA ODOMETRIA:
+  Como todavia no hay un driver de odometria real (encoders de las
+  ruedas de un robot movil), se puso una transformada odom->
+  base_footprint FIJA (de mentiras) solo para que slam_toolbox
+  pueda arrancar y mapear usando unicamente el emparejamiento de
+  escaneos (scan matching) del propio LIDAR. Esto sirve para:
+    - Probar que el mapeo funciona (ideal: mover el LIDAR despacio
+      y con cuidado a mano, girándolo, para ver el mapa formarse).
+  Pero NO reemplaza una odometria real si vas a montar esto en un
+  robot movil con ruedas: en ese caso, el nodo
+  "tf_odom_to_base_placeholder" dentro de bringup_launch.py se debe
+  quitar y reemplazar por el driver de odometria real del robot
+  (por ejemplo, el nodo que publique odom->base_footprint a partir
+  de los encoders).
+
+------------------------------------------------------------------
+PASO 16 - COMO CORRER TODO EL PROGRAMA (mapeo en vivo)
+------------------------------------------------------------------
+1. Conecta el LIDAR por USB (ya deberia aparecer como /dev/ttyUSB0).
+
+2. Abre una terminal y ejecuta:
+     source ~/.bashrc
+     ros2 launch slam_toolbox_bringup bringup_launch.py
+
+   Si tu LIDAR es A2/A3/S1 en vez de A1, usa:
+     ros2 launch slam_toolbox_bringup bringup_launch.py serial_baudrate:=256000
+
+   Deberias ver logs de "rplidar_node", luego
+   "[slam_toolbox]: Configuring" y "Activating".
+
+3. Abre OTRA terminal (deja la anterior corriendo) y ejecuta RViz2
+   con la vista ya preparada:
+     source ~/.bashrc
+     rviz2 -d ~/Documents/ROS/ros2_ws/install/slam_toolbox_bringup/share/slam_toolbox_bringup/rviz/slam_view.rviz
+
+   Deberias ver el escaneo del laser (puntos rojos) y el mapa
+   (en gris/blanco/negro) formandose en tiempo real. Mueve el LIDAR
+   despacio (girandolo o desplazandolo un poco) para que se vea
+   como se va completando el mapa.
+
+4. Para GUARDAR el mapa en disco, con todo lo anterior corriendo,
+   en una tercera terminal ejecuta:
+     bash ~/Documents/ROS/guardar_mapa.sh
+
+   Esto genera dos archivos con fecha y hora en:
+     ~/Documents/ROS/mapas/mapa_AAAAMMDD_HHMMSS.pgm  (imagen del mapa)
+     ~/Documents/ROS/mapas/mapa_AAAAMMDD_HHMMSS.yaml (metadatos)
+
+   Si quieres ponerle un nombre especifico en vez de la fecha:
+     bash ~/Documents/ROS/guardar_mapa.sh mi_primer_mapa
+
+5. Para detener todo: Ctrl+C en la terminal del PASO 2.
+
+------------------------------------------------------------------
+PASO 16.1 - CORRECCION: ejecutable equivocado en bringup_launch.py
+------------------------------------------------------------------
+Al probar el PASO 16 aparecio este error:
+    executable 'rplidar_node' not found on the libexec directory
+    '/opt/ros/jazzy/lib/rplidar_ros'
+
+Causa: esta version del paquete ros-jazzy-rplidar-ros (2.1.0) NO usa
+el ejecutable "rplidar_node" sino "rplidar_composition" (se
+confirmo revisando el contenido instalado del paquete con
+"dpkg -L ros-jazzy-rplidar-ros" y el launch de referencia
+/opt/ros/jazzy/share/rplidar_ros/launch/rplidar.launch.py).
+
+Correccion aplicada en launch/bringup_launch.py:
+    executable='rplidar_node'  ->  executable='rplidar_composition'
+    name='rplidar_node'        ->  name='rplidar_composition'
+
+Se recompilo el paquete y el error desaparecio.
+
+------------------------------------------------------------------
+PASO 16.2 - CORRECCION: permiso denegado en /dev/ttyUSB0
+------------------------------------------------------------------
+Despues de arreglar el ejecutable, el LIDAR arrancaba pero mostraba:
+    [ERROR] [rplidar_composition]: Error, cannot bind to the
+    specified serial port '/dev/ttyUSB0'.
+
+Causa real: el usuario "robotic" NO pertenecia al grupo "dialout"
+(se verifico con el comando "id", que no lo listaba), y el
+dispositivo /dev/ttyUSB0 pertenece a root:dialout con permisos 660
+(solo dueño y grupo dialout pueden leer/escribir). El mensaje de
+"cannot bind" es en realidad un permiso denegado disfrazado.
+
+Correccion: se actualizo install_rplidar.sh para que, ademas de
+instalar los paquetes, agregue automaticamente al usuario al grupo
+dialout:
+    usermod -aG dialout $SUDO_USER
+
+SI YA EJECUTASTE install_rplidar.sh ANTES de esta correccion,
+corre manualmente:
+    sudo usermod -aG dialout robotic
+
+EN CUALQUIER CASO, DESPUES DE ESTO:
+    Debes CERRAR SESION Y VOLVER A ENTRAR (o reiniciar el equipo)
+    para que el cambio de grupo tenga efecto. Los cambios de grupo
+    en Linux no aplican a sesiones ya abiertas.
+
+Para confirmar que ya quedo aplicado, despues de reiniciar sesion:
+    groups
+    -> deberia aparecer "dialout" en la lista.
+
+------------------------------------------------------------------
+PASO 17 - Verificacion pendiente (no se pudo probar aqui)
+------------------------------------------------------------------
+El asistente NO pudo ejecutar este PASO 16 de punta a punta porque
+falta que el usuario quede en el grupo dialout (PASO 16.2) y eso
+requiere cerrar sesion. En cuanto lo hagas, avisa para probar
+juntos que:
+  - el nodo rplidar_node conecta bien con el baudrate correcto
+  - /scan realmente trae datos del LIDAR (no solo el topico vacio)
+  - el mapa se ve bien en RViz2
+  - guardar_mapa.sh genera los archivos .pgm/.yaml correctamente
+
+==================================================================
+ NOTA SOBRE JETSON
+==================================================================
+Este equipo es una Jetson (se detecto L4T R39 en /etc/nv_tegra_release).
+NVIDIA ofrece ademas "Isaac ROS", un conjunto de paquetes de ROS 2
+acelerados por GPU (percepcion, navegacion, etc.) pensados
+especificamente para Jetson. Si tu proyecto necesita ese tipo de
+aceleracion, se puede instalar despues de tener ROS 2 Jazzy base
+funcionando (es un paso adicional, no se cubre aqui).
+==================================================================

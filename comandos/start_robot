@@ -1,0 +1,5 @@
+#!/bin/bash
+# Enciende el servicio del robot (por ahora: el servidor web en el puerto configurado).
+source "$(dirname "$(readlink -f "$0")")/red_lib.sh"
+sudo systemctl start robot-web && sleep 1
+"$(dirname "$(readlink -f "$0")")/status_robot"

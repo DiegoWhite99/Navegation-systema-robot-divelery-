@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""prueba_enlace [segundos]: mide el enlace Orin <-> ESP32. Solo mide: no mueve los motores.
+
+Usa la medición continua del servidor web: 10 STATUS por segundo y, con el firmware v2, la ida y
+vuelta de cada orden. Al final compara con la meta: toda orden confirmada en menos de 1 s.
+Se puede manejar mientras mide (con las ruedas en el aire) para medir con el enlace cargado.
+"""
+import json
+import os
+import sys
+import time
+import urllib.request
+
+CONF = os.path.expanduser("~/.config/robot_delivery/robot.conf")
+ORDEN = {"ok": 0, "lento": 1, "caido": 2}
+MARCA = {"ok": "✓ ok   ", "lento": "! lento", "caido": "✗ caído"}
+
+
+def puerto_web():
+    try:
+        for linea in open(CONF, encoding="utf-8"):
+            if linea.startswith("PUERTO_WEB="):
+                return int(linea.split("=", 1)[1].strip().strip('"') or 6395)
+    except (OSError, ValueError):
+        pass
+    return 6395
+
+
+BASE = f"http://127.0.0.1:{os.environ.get('ROBOT_WEB_PUERTO') or puerto_web()}"
+
+
+def pedir(ruta, datos=None):
+    req = urllib.request.Request(BASE + ruta, method="GET" if datos is None else "POST",
+                                 data=None if datos is None else json.dumps(datos).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=3) as r:
+        return json.load(r)
+
+
+def num(v, fmt="{:.1f}"):
+    return "—" if v is None else fmt.format(v)
+
+
+def main():
+    try:
+        segundos = int(sys.argv[1]) if len(sys.argv) > 1 else 20
+    except ValueError:
+        sys.exit("Uso: prueba_enlace [segundos]   (por defecto 20)")
+    segundos = max(5, min(600, segundos))
+    try:
+        m = pedir("/api/motores")
+    except OSError as e:
+        sys.exit(f"✗ No puedo hablar con el servidor web ({e}). Enciéndelo con: delivery")
+    if "enlace" not in m:
+        sys.exit("✗ El servidor web es de una versión anterior: sudo systemctl restart robot-web")
+    if not m.get("conectada"):
+        sys.exit(f"✗ La ESP32 no está conectada: {m.get('error') or 'no responde'}. Revisa con: calibration")
+
+    pedir("/api/enlace/reiniciar", {})
+    print(f"Midiendo el enlace con la ESP32 ({m.get('puerto')}) durante {segundos} s. Solo mide: no mueve nada.")
+    print("Si quieres medir con carga, maneja mientras tanto con las ruedas en el aire. Ctrl+C corta.\n")
+    t0, peor = time.monotonic(), "ok"
+    try:
+        while time.monotonic() - t0 < segundos:
+            time.sleep(1.0)
+            e = pedir("/api/enlace")
+            if ORDEN.get(e["estado"], 2) > ORDEN[peor]:
+                peor = e["estado"] if e["estado"] in ORDEN else "caido"
+            senal = f" · señal {e['rssi_dbm']} dBm" if e.get("rssi_dbm") is not None else ""
+            print(f"  {time.monotonic() - t0:4.0f} s  {MARCA.get(e['estado'], e['estado'])}  "
+                  f"último {num(e['ultimo_ms']):>6} ms · p95 {num(e['p95_ms']):>6} ms · "
+                  f"pérdida {num(e['perdida_pct'])} %{senal}", flush=True)
+    except KeyboardInterrupt:
+        print("  (cortado)")
+    except OSError as e:
+        print(f"  ✗ el servidor web dejó de responder ({e})")
+        peor = "caido"
+    try:
+        e = pedir("/api/enlace")
+    except OSError as err:
+        sys.exit(f"✗ No pude leer el resultado ({err})")
+
+    lim = e.get("limites") or {}
+    lento_ms, caido_ms = lim.get("lento_ms", 150), lim.get("caido_ms", 800)
+    print(f"\nResultado ({e['ventana_s']} s · {e['respuestas']} respuestas · firmware {e['firmware']}"
+          f"{', mide cada orden' if e.get('mide_cada_orden') else ', mide con un STATUS a la vez'})")
+    print(f"  ida y vuelta: mínima {num(e['min_ms'])} · mediana {num(e['p50_ms'])} · p95 {num(e['p95_ms'])}"
+          f" · p99 {num(e['p99_ms'])} · máxima {num(e['max_ms'])} ms")
+    extra = f" · señal {e['rssi_dbm']} dBm (canal {e['canal']})" if e.get("rssi_dbm") is not None else ""
+    print(f"  pérdida {num(e['perdida_pct'])} % ({e['perdidas']} sin respuesta) · "
+          f"mayor corte {num(e['mayor_corte_ms'], '{:.0f}')} ms{extra}")
+    print(f"  peor estado durante la prueba: {peor}")
+
+    maxima, corte = e.get("max_ms") or 0, e.get("mayor_corte_ms") or 0
+    if not e["respuestas"] or maxima >= 1000 or corte >= caido_ms or peor == "caido":
+        print("\nVeredicto: ✗ NO CUMPLE: hubo respuestas de 1 s o más, o el enlace se cayó.")
+        print("  El robot igual quedó seguro: la ESP32 frena sola a los 0.5 s sin órdenes y la Orin")
+        print("  no deja mover con el enlace caído. Revisa la señal (calibration) y la red.")
+        return 1
+    p95 = e.get("p95_ms") or 0
+    if peor == "lento" or p95 > lento_ms or (e.get("perdida_pct") or 0) > lim.get("perdida_pct", 5):
+        print(f"\nVeredicto: ! CUMPLE JUSTO: todo llegó en menos de 1 s (la más lenta: {maxima:.0f} ms), pero hubo")
+        print(f"  momentos lentos (p95 > {lento_ms:.0f} ms o pérdida > {lim.get('perdida_pct', 5):.0f} %): en ellos la"
+              f" velocidad se limita al {lim.get('vel_max_lento', 30)} %.")
+        return 0
+    print(f"\nVeredicto: ✓ CUMPLE: toda respuesta llegó en menos de 1 s (la más lenta: {maxima:.0f} ms;"
+          f" el 95 % en {p95:.0f} ms o menos).")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

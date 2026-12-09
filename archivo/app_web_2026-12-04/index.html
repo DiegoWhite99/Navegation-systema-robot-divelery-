@@ -1,0 +1,1283 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Robot Delivery</title>
+<style>
+:root{
+  --bg:#0b0f14; --panel:#121821; --panel2:#18202b; --line:#233041;
+  --txt:#e6edf5; --mut:#8494a7; --acc:#2ee6c5; --acc2:#3aa0ff;
+  --warn:#ffb547; --bad:#ff5468; --ok:#38e08a;
+  --r:18px;
+  font-family: system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--txt)}
+body{min-height:100vh;
+  background:radial-gradient(1200px 600px at 80% -10%,#12324a55,transparent 60%),
+             radial-gradient(900px 500px at -10% 110%,#0f3d3555,transparent 60%),var(--bg)}
+.wrap{max-width:1240px;margin:0 auto;padding:22px 20px 40px}
+header{display:flex;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+.logo{display:flex;align-items:center;gap:12px}
+.logo .dot{width:38px;height:38px;border-radius:12px;
+  background:conic-gradient(from 210deg,var(--acc),var(--acc2),var(--acc));
+  box-shadow:0 0 24px #2ee6c555}
+.logo h1{font-size:19px;letter-spacing:3px;margin:0;font-weight:700}
+.logo small{display:block;color:var(--mut);font-size:12px;letter-spacing:1px;margin-top:2px}
+.pills{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+.pill{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:999px;
+  background:var(--panel);border:1px solid var(--line);font-size:13px;color:var(--mut)}
+.pill b{color:var(--txt);font-weight:600}
+.led{width:8px;height:8px;border-radius:50%;background:var(--mut)}
+.led.ok{background:var(--ok);box-shadow:0 0 10px var(--ok)}
+.led.bad{background:var(--bad);box-shadow:0 0 10px var(--bad)}
+.led.warn{background:var(--warn);box-shadow:0 0 10px var(--warn)}
+
+.alerta{display:none;margin-bottom:18px;padding:14px 18px;border-radius:14px;
+  background:#ff546814;border:1px solid #ff546855;color:#ffc2ca;font-size:14px}
+.alerta.on{display:block}
+
+.grid{display:grid;grid-template-columns:1.05fr 1fr;gap:18px}
+@media (max-width:900px){.grid{grid-template-columns:1fr}}
+.card{background:linear-gradient(180deg,var(--panel),#0f141b);border:1px solid var(--line);
+  border-radius:var(--r);padding:20px}
+.card h2{margin:0 0 16px;font-size:12px;letter-spacing:2.5px;color:var(--mut);font-weight:600;
+  text-transform:uppercase;display:flex;justify-content:space-between;align-items:center}
+.card h2 span{letter-spacing:0;text-transform:none;font-size:12px}
+
+/* --- cámara --- */
+.cam{position:relative;aspect-ratio:4/3;border-radius:14px;overflow:hidden;background:#06090d;
+  border:1px solid var(--line)}
+.cam img{width:100%;height:100%;object-fit:cover;display:block}
+.cam .vacio{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+  justify-content:center;gap:14px;color:var(--mut);font-size:14px;text-align:center;padding:20px;
+  background:repeating-linear-gradient(135deg,#0b0f14 0 14px,#0d1219 14px 28px)}
+.cam .vacio.off{display:none}
+.cam .vivo{position:absolute;top:12px;left:12px;display:none;align-items:center;gap:6px;
+  background:#000a;border-radius:999px;padding:5px 10px;font-size:11px;letter-spacing:1.5px;font-weight:700}
+.cam .vivo.on{display:flex}
+.cam .vivo i{width:7px;height:7px;border-radius:50%;background:var(--bad);box-shadow:0 0 8px var(--bad);
+  animation:lat 1.2s infinite}
+@keyframes lat{50%{opacity:.3}}
+.cam .orden-cam{position:absolute;bottom:12px;left:12px;background:#000a;border-radius:10px;
+  padding:6px 12px;font-size:13px;font-weight:700;letter-spacing:1px}
+.grid2{display:grid;grid-template-columns:1.05fr 1fr;gap:18px;margin-top:18px}
+@media (max-width:900px){.grid2{grid-template-columns:1fr}}
+.pila{display:flex;flex-direction:column;gap:18px}
+
+/* --- control --- */
+.control{display:grid;grid-template-columns:auto 1fr;gap:26px;align-items:center}
+@media (max-width:560px){.control{grid-template-columns:1fr;justify-items:center}}
+.control.col{grid-template-columns:1fr;justify-items:center;gap:22px}
+.keys{display:grid;grid-template-columns:repeat(3,78px);grid-template-rows:repeat(2,78px);gap:10px}
+.key{border-radius:16px;background:var(--panel2);border:1px solid var(--line);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  font-size:26px;font-weight:700;color:var(--txt);user-select:none;cursor:pointer;
+  box-shadow:0 6px 0 #070a0e, inset 0 1px 0 #ffffff0d;transition:all .08s;touch-action:none}
+.key small{font-size:10px;color:var(--mut);font-weight:500;letter-spacing:1px;margin-top:2px}
+.key.on{background:linear-gradient(180deg,#2ee6c5,#1fb89c);color:#04211b;
+  transform:translateY(5px);box-shadow:0 1px 0 #070a0e,0 0 28px #2ee6c566}
+.key.on small{color:#04211bbb}
+.k-w{grid-column:2;grid-row:1}.k-a{grid-column:1;grid-row:2}.k-s{grid-column:2;grid-row:2}.k-d{grid-column:3;grid-row:2}
+
+.side{display:flex;flex-direction:column;gap:16px;width:100%}
+.orden{font-size:13px;color:var(--mut)}
+.orden b{display:block;font-size:30px;color:var(--txt);letter-spacing:1px;margin-top:2px;font-weight:700}
+.vel .top{display:flex;justify-content:space-between;align-items:baseline;color:var(--mut);font-size:13px}
+.vel .top b{font-size:22px;color:var(--acc)}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px}
+.hint{font-size:12px;color:var(--mut)}
+kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;
+  padding:1px 6px;font-size:11px;color:var(--txt);font-family:inherit}
+.stop{width:100%;border:0;border-radius:16px;padding:16px;font-size:16px;font-weight:800;letter-spacing:3px;
+  color:#fff;background:linear-gradient(180deg,#ff5468,#d63049);cursor:pointer;
+  box-shadow:0 6px 0 #6b1220,0 0 30px #ff546833;transition:transform .08s}
+.stop:active{transform:translateY(4px);box-shadow:0 2px 0 #6b1220}
+.stop small{display:block;font-size:11px;letter-spacing:1px;opacity:.8;font-weight:500;margin-top:2px}
+
+/* --- telemetría --- */
+.tele{display:grid;grid-template-columns:150px 1fr;gap:20px;align-items:center}
+@media (max-width:560px){.tele{grid-template-columns:1fr;justify-items:center}}
+.brujula{width:150px;height:150px}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%}
+.m{background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.m .k{font-size:11px;color:var(--mut);letter-spacing:1px;text-transform:uppercase}
+.m .v{font-size:22px;font-weight:700;margin-top:4px}
+.m .v small{font-size:12px;color:var(--mut);font-weight:500}
+.ruedas{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
+.rueda{background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.rueda .t{display:flex;justify-content:space-between;font-size:12px;color:var(--mut)}
+.bar{height:8px;border-radius:99px;background:#0b0f14;margin-top:8px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;border-radius:99px;
+  background:linear-gradient(90deg,var(--acc2),var(--acc));transition:width .2s}
+.bar.pwm i{background:linear-gradient(90deg,#ffb547,#ff7a45)}
+
+/* --- herramientas --- */
+.tools{display:grid;grid-template-columns:1.05fr 1fr;gap:18px;margin-top:18px}
+@media (max-width:900px){.tools{grid-template-columns:1fr}}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.inp{flex:1;min-width:110px;background:var(--panel2);border:1px solid var(--line);border-radius:12px;
+  color:var(--txt);padding:12px 14px;font-size:16px}
+.btn{background:var(--panel2);border:1px solid var(--line);color:var(--txt);border-radius:12px;
+  padding:12px 16px;font-size:14px;font-weight:600;cursor:pointer;transition:all .12s}
+.btn:hover{border-color:var(--acc);color:var(--acc)}
+.btn.pri{background:#2ee6c51a;border-color:#2ee6c566;color:var(--acc)}
+.btn.on{border-color:var(--ok);color:var(--ok)}
+.log{margin-top:14px;font:12px ui-monospace,Menlo,monospace;color:var(--mut);
+  background:#0b0f14;border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-height:64px;
+  white-space:pre-wrap}
+/* --- pestañas --- */
+.tabs{display:flex;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:5px}
+.tab{border:0;background:transparent;color:var(--mut);font-weight:700;font-size:13px;letter-spacing:1.5px;
+  padding:9px 16px;border-radius:10px;cursor:pointer}
+.tab.on{background:linear-gradient(180deg,#2ee6c5,#1fb89c);color:#04211b}
+.pg{display:none}.pg.on{display:block}
+/* --- plano --- */
+.plano{position:relative;aspect-ratio:4/3;border-radius:14px;overflow:hidden;border:1px solid var(--line);
+  background:radial-gradient(circle at 50% 50%,#101823,#0a0e13)}
+.plano canvas{width:100%;height:100%;display:block}
+.plano img.vista{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none;background:#0c1016}
+.vbar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:-4px 0 12px}
+.vbar .sep{width:1px;height:22px;background:var(--line);margin:0 4px}
+.vbar .info{margin-left:auto;font-size:12px;color:var(--mut)}
+.plano .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  color:var(--mut);font-size:14px;text-align:center;padding:24px}
+.leyenda{display:flex;gap:14px;flex-wrap:wrap;margin-top:10px;font-size:12px;color:var(--mut)}
+.leyenda i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.mini{aspect-ratio:4/3;border-radius:12px;overflow:hidden;background:#06090d;border:1px solid var(--line);position:relative}
+.mini img{width:100%;height:100%;object-fit:cover;display:block}
+/* sin video (src vacío) no se dibuja el ícono de imagen rota */
+.cam img:not([src]),.cam img[src=""],.mini img:not([src]),.mini img[src=""]{visibility:hidden}
+.mini .vacio{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mut);font-size:13px}
+.estado-map{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+.estado-map.c4{grid-template-columns:repeat(4,1fr)}
+@media (max-width:560px){.estado-map.c4{grid-template-columns:repeat(2,1fr)}}
+.tipo-map{display:none;gap:8px;margin-bottom:10px}.tipo-map.on{display:flex}
+.tipo-map .btn{flex:1}.tipo-map .btn small{display:block;font-size:10.5px;color:var(--mut);font-weight:500;margin-top:2px}
+.guia{display:none;margin-top:12px;padding:10px 12px;border-radius:10px;font-size:13px;border:1px solid var(--line);
+  background:#0b1016}.guia.on{display:block}
+.guia.ok{border-color:#2ee6c566;color:#bff5e9}.guia.aviso{border-color:#ffb54766;color:#ffd9a0}
+.guia.error{border-color:#ff5d6c88;color:#ffb3bb}.guia.info{color:#cfe1f5}
+.big{width:100%;border:0;border-radius:14px;padding:15px;font-size:15px;font-weight:800;letter-spacing:2px;cursor:pointer;margin-top:12px}
+.big.go{background:linear-gradient(180deg,#2ee6c5,#1fb89c);color:#04211b}
+.big.end{background:linear-gradient(180deg,#ffb547,#e0912a);color:#2a1800}
+.big:disabled{opacity:.45;cursor:not-allowed}
+.resp{margin-top:10px;font-size:13px;min-height:18px}
+.resp.ok{color:var(--ok)}.resp.bad{color:#ff98a5}
+.lista{display:flex;flex-direction:column;gap:8px;margin-top:12px;max-height:340px;overflow:auto}
+.item{display:flex;align-items:center;gap:10px;background:var(--panel2);border:1px solid var(--line);
+  border-radius:12px;padding:10px 12px;font-size:14px}
+.item .pin{width:26px;height:26px;border-radius:8px;display:flex;align-items:center;justify-content:center;
+  background:#ffb54722;color:var(--warn);font-weight:800;font-size:12px}
+.item .n{flex:1}.item small{color:var(--mut);display:block;font-size:11px}
+.item.sel{border-color:var(--acc)}
+.item.clic{cursor:pointer}.item.clic:hover{border-color:var(--acc2)}
+.btn.sm{padding:7px 11px;font-size:12px}
+.btn:disabled{opacity:.4;cursor:not-allowed}
+.vacia{color:var(--mut);font-size:13px;padding:8px 2px}
+/* --- explorar (agente) --- */
+.radar{position:relative;aspect-ratio:16/10;border-radius:14px;overflow:hidden;border:1px solid var(--line);
+  background:radial-gradient(circle at 50% 70%,#101823,#0a0e13)}
+.radar canvas{width:100%;height:100%;display:block}
+.radar .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+  color:var(--mut);font-size:14px;text-align:center;padding:24px}
+.big.alto{background:linear-gradient(180deg,#ff5468,#d63049);color:#fff}
+.confirmar{display:none;margin-top:12px;padding:12px 14px;border-radius:12px;border:1px solid #ffb54766;
+  background:#ffb5470f;font-size:13px;color:#ffd9a0}.confirmar.on{display:block}
+.confirmar ul{margin:8px 0 12px;padding-left:18px;color:var(--txt)}.confirmar li{margin:3px 0}
+.pill.clic{cursor:pointer}
+/* --- calibrar --- */
+.cal-top{display:flex;align-items:center;gap:10px 20px;flex-wrap:wrap}
+.sello{font-size:21px;font-weight:800;letter-spacing:1.5px}
+.sello.ok{color:var(--ok)}.sello.falta{color:var(--warn)}.sello.mal{color:var(--bad)}
+.cal-top .hint{flex:1;min-width:240px;font-size:13px}
+.pasos{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-top:16px}
+@media (max-width:900px){.pasos{grid-template-columns:repeat(2,1fr)}}
+.paso{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-family:inherit;font-size:12px;line-height:1.35;
+  color:var(--mut);cursor:pointer;text-align:left}
+.paso:hover{border-color:var(--acc2)}
+.paso b{display:flex;align-items:center;gap:8px;color:var(--txt);font-size:13px;margin-bottom:4px}
+.chk{display:flex;flex-direction:column;gap:2px}
+.chk .g{font-size:11px;letter-spacing:2px;color:var(--mut);margin:12px 0 4px;text-transform:uppercase}
+.chk .g:first-child{margin-top:0}
+.chk .i{display:grid;grid-template-columns:10px 118px 1fr;gap:10px;align-items:start;font-size:13px;padding:6px 8px;border-radius:8px}
+.chk .i:hover{background:var(--panel2)}
+.chk .i .led{margin-top:5px}
+.chk .i .n{font-weight:600}
+.chk .i .d{color:var(--mut);overflow-wrap:anywhere}
+.chk .i .c{display:block;color:#ffd9a0;font-size:12px;margin-top:3px}
+.chk .i.no .c{color:#ffb3bb}
+.tabla{width:100%;border-collapse:collapse;font-size:13px;margin-top:2px}
+.tabla th,.tabla td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right}
+.tabla th:first-child,.tabla td:first-child{text-align:left}
+.tabla th{font-size:11px;letter-spacing:1px;color:var(--mut);font-weight:600;text-transform:uppercase}
+.tabla td.mas{color:var(--ok)}.tabla td.menos{color:var(--acc2)}.tabla td.cero{color:var(--bad)}
+.elige{display:grid;grid-template-columns:90px repeat(3,1fr);gap:8px;align-items:center;margin-top:8px;font-size:13px}
+.elige .btn.sel{border-color:var(--acc);background:#2ee6c51a;color:var(--acc)}
+.medidas{display:grid;grid-template-columns:1fr 110px;gap:12px 14px;align-items:center}
+.medidas label{font-size:13px;font-weight:600}
+.medidas label small{display:block;color:var(--mut);font-size:11.5px;font-weight:400;margin-top:2px}
+.medidas .inp{min-width:0;padding:9px 12px;font-size:15px;text-align:right}
+.medidas .inp.sin{border-style:dashed;color:var(--mut)}
+.barra{height:8px;border-radius:99px;background:#0b0f14;overflow:hidden;margin-top:10px;display:none}
+.barra.on{display:block}
+.barra i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,var(--acc2),var(--acc));transition:width .9s linear}
+.aire{display:flex;align-items:center;gap:10px;cursor:pointer;color:var(--txt);font-weight:600}
+.aire input{width:18px;height:18px;accent-color:var(--acc)}
+.etq{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mut)}
+.etq.ok{border-color:#38e08a66;color:var(--ok)}.etq.aviso{border-color:#ffb54766;color:var(--warn)}.etq.mal{border-color:#ff546866;color:var(--bad)}
+footer{margin-top:22px;color:var(--mut);font-size:12px;text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo"><div class="dot"></div>
+      <div><h1>ROBOT DELIVERY</h1><small>CONSOLA DEL ROBOT · JETSON ORIN NANO</small></div></div>
+    <nav class="tabs" id="tabs">
+      <button class="tab on" data-pg="conducir">CONDUCIR</button>
+      <button class="tab" data-pg="mapear">MAPEAR</button>
+      <button class="tab" data-pg="mapas">MAPAS</button>
+      <button class="tab" data-pg="calibrar">CALIBRAR</button>
+    </nav>
+    <div class="pills">
+      <div class="pill"><span class="led" id="ledEsp"></span>Motores <b id="tEsp">—</b></div>
+      <div class="pill" id="pEnl" title="Ida y vuelta de las órdenes a la ESP32"><span class="led" id="ledEnl"></span>Enlace <b id="tEnl">—</b></div>
+      <div class="pill"><span class="led" id="ledImu"></span>IMU <b id="tImu">—</b></div>
+      <div class="pill"><span class="led" id="ledRed"></span>Red <b id="tRed">—</b></div>
+      <div class="pill">🌡 <b id="tTemp">—</b></div>
+      <div class="pill clic" id="pAgente" style="display:none" title="El robot está explorando solo: clic para verlo"><span class="led ok"></span>Explorando <b id="tAgentePill">—</b></div>
+    </div>
+  </header>
+
+  <div class="alerta" id="alerta"></div>
+
+  <div class="pg on" id="pg-conducir">
+  <div class="grid">
+    <section class="card">
+      <h2>Cámara <span id="tCam">—</span></h2>
+      <div class="cam">
+        <img id="video" alt="cámara del robot">
+        <div class="vivo" id="vivo"><i></i>EN VIVO</div>
+        <div class="orden-cam" id="ordenCam">DETENIDO</div>
+        <div class="vacio" id="vacio">
+          <div style="font-size:34px">📷</div>
+          <div id="vacioTxt">La cámara está apagada.</div>
+          <button class="btn pri" id="bCam">Encender cámara</button>
+        </div>
+      </div>
+    </section>
+    <section class="card">
+      <h2>Conducción <span id="tPuerto"></span></h2>
+      <div class="control col">
+        <div class="keys" id="keys">
+          <div class="key k-w" data-k="w">W<small>AVANZAR</small></div>
+          <div class="key k-a" data-k="a">A<small>IZQUIERDA</small></div>
+          <div class="key k-s" data-k="s">S<small>RETROCEDER</small></div>
+          <div class="key k-d" data-k="d">D<small>DERECHA</small></div>
+        </div>
+        <div class="side">
+          <div class="orden">Orden actual<b id="orden">DETENIDO</b></div>
+          <div class="vel">
+            <div class="top"><span>Velocidad</span><b id="velTxt">35%</b></div>
+            <input type="range" id="vel" min="10" max="100" step="5" value="35">
+            <div class="hint"><kbd>Q</kbd>/<kbd>E</kbd> bajar/subir · <kbd>1</kbd>–<kbd>9</kbd> directo</div>
+          </div>
+          <button class="stop" id="stop">STOP<small>ESPACIO</small></button>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <div class="grid2">
+    <section class="card">
+      <h2>Telemetría <span id="tSync"></span></h2>
+      <div class="tele">
+        <svg class="brujula" viewBox="0 0 150 150" aria-label="rumbo">
+          <circle cx="75" cy="75" r="68" fill="#0b0f14" stroke="#233041" stroke-width="2"/>
+          <g stroke="#2a3a4e" stroke-width="2">
+            <line x1="75" y1="10" x2="75" y2="20"/><line x1="75" y1="130" x2="75" y2="140"/>
+            <line x1="10" y1="75" x2="20" y2="75"/><line x1="130" y1="75" x2="140" y2="75"/></g>
+          <g id="aguja" style="transform-origin:75px 75px;transition:transform .2s">
+            <path d="M75 24 L84 75 L75 68 L66 75 Z" fill="#2ee6c5"/>
+            <path d="M75 100 L82 75 L75 81 L68 75 Z" fill="#2a3a4e"/></g>
+          <circle cx="75" cy="75" r="5" fill="#e6edf5"/>
+          <text x="75" y="124" text-anchor="middle" fill="#e6edf5" font-size="15" font-weight="700" id="yawTxt">0°</text>
+        </svg>
+        <div class="metrics">
+          <div class="m"><div class="k">Recorrido</div><div class="v" id="dist">0 <small>cm</small></div></div>
+          <div class="m"><div class="k">Objetivo</div><div class="v" id="obj">— <small>cm</small></div></div>
+          <div class="m"><div class="k">Error rumbo</div><div class="v" id="err">0°</div></div>
+          <div class="m"><div class="k">Corrección</div><div class="v" id="adj">0 <small>pwm</small></div></div>
+        </div>
+      </div>
+      <div class="ruedas">
+        <div class="rueda"><div class="t"><span>Rueda izquierda</span><span id="hIzq">Hall —</span></div>
+          <div class="t" style="margin-top:6px"><span>velocidad</span><span id="fIzq">0 Hz</span></div><div class="bar"><i id="bfIzq"></i></div>
+          <div class="t" style="margin-top:6px"><span>potencia</span><span id="pIzq">0</span></div><div class="bar pwm"><i id="bpIzq"></i></div></div>
+        <div class="rueda"><div class="t"><span>Rueda derecha</span><span id="hDer">Hall —</span></div>
+          <div class="t" style="margin-top:6px"><span>velocidad</span><span id="fDer">0 Hz</span></div><div class="bar"><i id="bfDer"></i></div>
+          <div class="t" style="margin-top:6px"><span>potencia</span><span id="pDer">0</span></div><div class="bar pwm"><i id="bpDer"></i></div></div>
+      </div>
+    </section>
+    <div class="pila">
+    <section class="card">
+      <h2>Mover por distancia</h2>
+      <div class="row">
+        <input class="inp" id="cm" type="number" value="50" min="1" max="500" step="5" aria-label="centímetros">
+        <button class="btn pri" id="adelante">▲ Adelante</button>
+        <button class="btn" id="atras">▼ Atrás</button>
+      </div>
+      <div class="hint" style="margin-top:10px">Usa la velocidad elegida arriba. Cualquier tecla o STOP lo interrumpe.</div>
+    </section>
+    <section class="card">
+      <h2>Ajustes</h2>
+      <div class="row">
+        <button class="btn" data-acc="IMU">Calibrar IMU</button>
+        <button class="btn" data-acc="RESET">Odometría a 0</button>
+        <button class="btn" data-acc="SYNC" id="bSync">Rumbo recto</button>
+        <button class="btn" data-acc="INVYAW" id="bInv">Invertir corrección</button>
+      </div>
+      <div class="log" id="log">—</div>
+    </section>
+    </div>
+  </div>
+  </div>
+
+  <!-- ============================ MAPEAR ============================ -->
+  <div class="pg" id="pg-mapear">
+    <div class="grid">
+      <section class="card">
+        <h2>Plano en vivo <span id="tPlano">—</span></h2>
+        <div class="vbar"><button class="btn sm" id="bCalorVivo" title="Distancia a los obstáculos: rojo = el robot no cabe, verde = libre">🔥 Mapa de calor</button>
+          <span class="info" id="infoVivo"></span></div>
+        <div class="plano"><canvas id="cvVivo"></canvas><img class="vista" id="imgVivoVista" alt="mapa de calor en vivo"><div class="msg" id="msgVivo">Empieza a mapear para ver el plano.</div></div>
+        <div class="leyenda" id="leyVivo"><span><i style="background:#2c3e4e"></i>libre</span><span><i style="background:#e6edf5"></i>obstáculo</span>
+          <span><i style="background:#2ee6c5"></i>robot</span><span><i style="background:#ffb547"></i>lugar marcado</span></div>
+      </section>
+      <div class="pila">
+        <section class="card">
+          <h2>Mapeo <span id="tMapeo">—</span></h2>
+          <div class="tipo-map" id="tipoMap">
+            <button class="btn sm" data-tipo="2d" title="Liviano: LIDAR 360° + mapa de calor de distancias">2D · LIDAR<small>liviano, mapa de calor</small></button>
+            <button class="btn sm" data-tipo="3d" title="Cámara de profundidad + objetos (usa más memoria)">3D · cámara<small>con colores y objetos</small></button>
+          </div>
+          <div class="row"><input class="inp" id="zona" type="text" maxlength="40" placeholder="Nombre de la zona (ej. Oficina 1)"></div>
+          <button class="big go" id="bMapear">▶ EMPEZAR A MAPEAR</button>
+          <div class="estado-map">
+            <div class="m"><div class="k" id="kNodos">Nodos</div><div class="v" id="mNodos">—</div></div>
+            <div class="m"><div class="k" id="kOdom">Seguimiento</div><div class="v" id="mOdom">—</div></div>
+            <div class="m"><div class="k">Lugares</div><div class="v" id="mLug">—</div></div>
+          </div>
+          <div class="guia" id="guiaMapeo"></div>
+          <div class="resp" id="respMapeo"></div>
+          <div class="hint">Maneja despacio con <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> y vuelve al punto de partida antes de terminar.</div>
+        </section>
+        <section class="card">
+          <h2>Explorar solo <span id="tAgente">—</span></h2>
+          <div class="radar"><canvas id="cvRadar"></canvas><div class="msg" id="msgRadar">El robot avanza solo con el LIDAR y va haciendo el mapa 2D.</div></div>
+          <div class="estado-map c4">
+            <div class="m"><div class="k">Estado</div><div class="v" id="aEstado" style="font-size:17px">—</div></div>
+            <div class="m"><div class="k">Libre al frente</div><div class="v" id="aFrente">—</div></div>
+            <div class="m"><div class="k">Orden</div><div class="v" id="aOrden" style="font-size:17px">—</div></div>
+            <div class="m" title="Zonas del mapa que aún no se ven (fronteras) y el camino hasta la más conveniente"><div class="k">Por explorar</div><div class="v" id="aFront" style="font-size:17px">—</div></div>
+          </div>
+          <div class="guia" id="aTexto"></div>
+          <button class="big go" id="bExplorar">🤖 EXPLORAR SOLO</button>
+          <div class="confirmar" id="confAgente"><b>El robot se va a mover solo.</b>
+            <ul><li>La primera vez, con las <b>ruedas en el aire</b>.</li>
+                <li>En el piso: zona despejada, velocidad baja y tú mirando.</li>
+                <li>Lo frenan: DETENER, cualquier tecla, <kbd>ESPACIO</kbd>, STOP o cambiar de ventana.</li></ul>
+            <div class="row"><button class="btn pri" id="bConfAgente">Sí, explorar</button><button class="btn" id="bCancAgente">Cancelar</button></div></div>
+          <div class="resp" id="respAgente"></div>
+          <div class="hint">Si algo se le cruza, se detiene, espera y busca por dónde seguir; si no, sigue adelante. Con el mapa que va armando busca lo que falta por ver y, cuando no queda nada, se detiene solo. Rojo: se detiene · ámbar: va más lento · círculo azul: lo que barre al girar · flecha violeta: hacia lo que falta por explorar.</div>
+        </section>
+        <section class="card">
+          <h2>Marcar lugar aquí</h2>
+          <div class="row"><input class="inp" id="lugar" type="text" maxlength="40" placeholder="Ej. Oficina 1, Recepción, Marca 1">
+            <button class="btn pri" id="bLugar">📍 Marcar</button></div>
+          <div class="resp" id="respLugar"></div>
+          <div class="lista" id="listaVivo"></div>
+        </section>
+        <section class="card">
+          <h2>Cámara</h2>
+          <div class="mini"><img id="video2" alt="cámara"><div class="vacio" id="vacio2">Cámara apagada</div></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================ MAPAS ============================ -->
+  <div class="pg" id="pg-mapas">
+    <div class="grid">
+      <section class="card">
+        <h2>Mapa <span id="tMapaSel">—</span></h2>
+        <div class="vbar" id="vbarGuard">
+          <button class="btn sm" data-vmodo="calor" title="Distancia a los obstáculos: rojo = el robot no cabe, verde = libre">🔥 Calor</button>
+          <button class="btn sm" data-vmodo="real" title="Colores reales de la cámara">Real</button>
+          <button class="btn sm" data-vmodo="plano" title="Plano 2D con los lugares marcados">Plano 2D</button>
+          <span class="sep"></span>
+          <button class="btn sm" data-vver="arriba" title="Vista desde arriba">Arriba</button>
+          <button class="btn sm" data-vver="25d" title="Vista inclinada">2.5D</button>
+          <button class="btn sm" data-vgiro="-45" title="Girar a la izquierda">⟲</button>
+          <button class="btn sm" data-vgiro="45" title="Girar a la derecha">⟳</button>
+          <button class="btn sm" data-vzoom="0.8" title="Alejar">−</button>
+          <button class="btn sm" data-vzoom="1.25" title="Acercar">+</button>
+          <span class="info" id="infoGuard"></span>
+        </div>
+        <div class="plano"><canvas id="cvGuardado"></canvas><img class="vista" id="imgGuardVista" alt="vista del mapa"><div class="msg" id="msgGuardado">Escoge un mapa de la lista.</div></div>
+        <div class="leyenda" id="leyGuard"><span><i style="background:#2c3e4e"></i>libre</span><span><i style="background:#e6edf5"></i>obstáculo</span>
+          <span><i style="background:#ffb547"></i>lugar marcado</span></div>
+      </section>
+      <div class="pila">
+        <section class="card">
+          <h2>Mapas guardados <span id="tNMapas"></span></h2>
+          <div class="lista" id="listaMapas"><div class="vacia">Cargando…</div></div>
+        </section>
+        <section class="card">
+          <h2>Lugares de este mapa</h2>
+          <div class="lista" id="listaLugares"><div class="vacia">Escoge un mapa.</div></div>
+          <div class="resp" id="respIr"></div>
+          <div class="hint">“Ir” manda al robot solo hasta el lugar. Se activa con la navegación autónoma (siguiente fase).</div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================ CALIBRAR ============================ -->
+  <div class="pg" id="pg-calibrar">
+    <section class="card">
+      <h2>Calibración <span id="cFecha">—</span></h2>
+      <div class="cal-top"><div class="sello" id="cSello">Revisando…</div><div class="hint" id="cFaltan"></div></div>
+      <div class="pasos" id="cPasos"></div>
+    </section>
+    <div class="grid2">
+      <div class="pila">
+        <section class="card" id="cRev">
+          <h2>1 · Revisión del sistema <button class="btn sm" id="bRevisar">↻ Revisar de nuevo</button></h2>
+          <div class="chk" id="cLista"><div class="vacia">Revisando…</div></div>
+          <div class="hint" style="margin-top:12px">La misma revisión que el comando <kbd>calibration</kbd>: solo mira, no mueve nada.</div>
+        </section>
+        <section class="card" id="cMed">
+          <h2>5 · Medidas del robot <span class="etq" id="cMedEst">—</span></h2>
+          <div class="medidas" id="cMedidas"></div>
+          <button class="big go" id="bMedidas">GUARDAR MEDIDAS</button>
+          <div class="resp" id="respMedidas"></div>
+          <div class="hint">Con un metro, en metros (0.50 = 50 cm). Las usa el modo Explorar para saber por dónde cabe el robot y dónde quedan los obstáculos (se guardan en robot.conf). Para revisar el giro del LIDAR, pon una caja delante del robot: en el radar de Explorar debe salir al frente.</div>
+        </section>
+      </div>
+      <div class="pila">
+        <section class="card" id="cEnl">
+          <h2>2 · Enlace con la ESP32 <span class="etq" id="cEnlEst">—</span></h2>
+          <div class="estado-map c4">
+            <div class="m"><div class="k">Mediana</div><div class="v" id="eP50">—</div></div>
+            <div class="m"><div class="k">95 %</div><div class="v" id="eP95">—</div></div>
+            <div class="m"><div class="k">Máxima</div><div class="v" id="eMax">—</div></div>
+            <div class="m"><div class="k">Pérdida</div><div class="v" id="ePer">—</div></div>
+          </div>
+          <div class="hint" id="eExtra" style="margin-top:10px"></div>
+          <button class="big go" id="bEnlace">📶 MEDIR 30 s</button>
+          <div class="barra" id="eBarra"><i id="eProg"></i></div>
+          <div class="guia" id="eRes"></div>
+          <div class="hint" style="margin-top:8px">Meta: toda orden con respuesta en menos de 1 s. Solo mide, no mueve el robot. Mide con el robot donde va a trabajar.</div>
+        </section>
+        <section class="card" id="cRue">
+          <h2>3 · Ruedas y sensores Hall <span class="etq" id="cRueEst">—</span></h2>
+          <div id="rPaso1">
+            <div class="confirmar on" style="margin-top:0"><b>Antes de probar</b>
+              <ul><li>Levanta el robot: las <b>dos ruedas en el aire</b>, sin tocar el piso.</li>
+                  <li>Manos, cables y ropa lejos de las ruedas.</li>
+                  <li>Al 20 %: 1.5 s adelante, 1.5 s atrás y 1.2 s girando en el sitio. Mira hacia dónde gira cada rueda con ADELANTE.</li>
+                  <li>La cortan DETENER, <kbd>ESPACIO</kbd>, cualquier tecla o cambiar de ventana.</li></ul>
+              <label class="aire"><input type="checkbox" id="rAire"> Las ruedas están en el aire</label></div>
+            <button class="big go" id="bRuedas" disabled>⚙ PROBAR RUEDAS</button>
+          </div>
+          <div id="rProbando" style="display:none">
+            <div class="m"><div class="k">Probando</div><div class="v" id="rFase">…</div></div>
+            <button class="big alto" id="bRuedasStop">■ DETENER PRUEBA</button>
+          </div>
+          <div id="rPaso2" style="display:none">
+            <table class="tabla" id="rTabla"></table>
+            <div class="hint" style="margin:14px 0 4px">Con <b>ADELANTE</b>, ¿hacia dónde giró cada rueda? Adelante = la parte de arriba de la rueda va hacia el frente del robot. Izquierda y derecha, mirando hacia donde avanza.</div>
+            <div class="elige" data-lado="izq"><span>Izquierda</span><button class="btn sm" data-v="adelante">Adelante</button><button class="btn sm" data-v="atras">Atrás</button><button class="btn sm" data-v="quieta">Quieta</button></div>
+            <div class="elige" data-lado="der"><span>Derecha</span><button class="btn sm" data-v="adelante">Adelante</button><button class="btn sm" data-v="atras">Atrás</button><button class="btn sm" data-v="quieta">Quieta</button></div>
+            <div class="row" style="margin-top:12px"><button class="btn pri" id="bVeredicto" disabled>Ver diagnóstico</button><button class="btn" id="bRepetir">Repetir la prueba</button></div>
+          </div>
+          <div class="guia" id="rRes"></div>
+        </section>
+        <section class="card" id="cImu">
+          <h2>4 · IMU (giróscopo) <span class="etq" id="cImuEst">—</span></h2>
+          <button class="big go" id="bImu" style="margin-top:0">🧭 RECALIBRAR IMU</button>
+          <div class="guia" id="iRes"></div>
+          <div class="hint" style="margin-top:8px">Con el robot quieto: el firmware toma 300 lecturas del giróscopo y deja el rumbo en 0°. Repítela si el rumbo se corre con el robot quieto.</div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <footer>Seguridad: soltar la tecla, cambiar de ventana o perder la conexión detiene el robot.</footer>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const presionadas = new Set();
+let vel = 35, manejando = false, conectada = false;
+let ultMotores = null, calProbando = false;   // calProbando: prueba de ruedas andando (cualquier tecla la corta)
+
+const post = (url, datos) => fetch(url, {method:'POST', keepalive:true,
+  headers:{'Content-Type':'application/json'}, body: JSON.stringify(datos||{})}).catch(()=>{});
+
+function direccion(){
+  const w=presionadas.has('w'), s=presionadas.has('s'), a=presionadas.has('a'), d=presionadas.has('d');
+  if (s && !w) return 'REV';
+  if (a && !d) return 'LEFT';
+  if (d && !a) return 'RIGHT';
+  if (w) return 'FWD';
+  return null;
+}
+const NOMBRES = {FWD:'AVANZANDO', REV:'RETROCEDIENDO', LEFT:'GIRO IZQUIERDA', RIGHT:'GIRO DERECHA'};
+
+function pintarTeclas(){
+  document.querySelectorAll('.key').forEach(k => k.classList.toggle('on', presionadas.has(k.dataset.k)));
+}
+function parar(){
+  presionadas.clear(); pintarTeclas();
+  agenteMio = false;                  // el STOP de una persona también apaga el modo Explorar
+  manejando = false; $('orden').textContent = 'DETENIDO';
+  post('/api/parar');
+}
+// Mientras haya teclas, se reenvía la orden cada 100 ms (si deja de llegar, el robot frena)
+setInterval(() => {
+  const dir = direccion();
+  if (dir) { manejando = true; $('orden').textContent = NOMBRES[dir]; post('/api/manejar', {dir, vel}); }
+  else if (manejando) parar();
+}, 100);
+
+function setVel(v){ vel = Math.max(10, Math.min(100, v)); $('vel').value = vel; $('velTxt').textContent = vel + '%'; }
+$('vel').addEventListener('input', e => setVel(+e.target.value));
+
+const MAPA = {w:'w', a:'a', s:'s', d:'d', arrowup:'w', arrowleft:'a', arrowdown:'s', arrowright:'d'};
+addEventListener('keydown', e => {
+  const k = (e.key || '').toLowerCase();
+  if (calProbando && !['shift','control','alt','meta','capslock'].includes(k)) { parar(); e.preventDefault(); return; }
+  if (e.target.tagName === 'INPUT' && ['text','number'].includes(e.target.type)) return;
+  if ((agenteVivo || agenteMio) && !['shift','control','alt','meta','capslock'].includes(k)) detenerAgente();
+  if (MAPA[k]) { presionadas.add(MAPA[k]); pintarTeclas(); e.preventDefault(); }
+  else if (k === ' ') { parar(); e.preventDefault(); }
+  else if (k === 'q') setVel(vel - 5);
+  else if (k === 'e') setVel(vel + 5);
+  else if (/^[1-9]$/.test(k)) setVel(+k * 10);
+});
+addEventListener('keyup', e => { const k = MAPA[e.key.toLowerCase()]; if (k) { presionadas.delete(k); pintarTeclas(); } });
+addEventListener('blur', parar);
+document.addEventListener('visibilitychange', () => { if (document.hidden) parar(); });
+
+// Botones táctiles (celular / mouse): mantener presionado
+document.querySelectorAll('.key').forEach(el => {
+  const k = el.dataset.k;
+  el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); presionadas.add(k); pintarTeclas(); });
+  ['pointerup','pointercancel','lostpointercapture'].forEach(ev =>
+    el.addEventListener(ev, () => { presionadas.delete(k); pintarTeclas(); }));
+});
+$('stop').addEventListener('click', parar);
+$('adelante').addEventListener('click', () => post('/api/mover', {cm: +$('cm').value, vel}));
+$('atras').addEventListener('click', () => post('/api/mover', {cm: -$('cm').value, vel}));
+document.querySelectorAll('[data-acc]').forEach(b => b.addEventListener('click', () => post('/api/accion', {nombre: b.dataset.acc})));
+
+function led(id, estado){ $(id).className = 'led ' + estado; }
+
+// Enlace con la ESP32: verde < 150 ms, amarillo = lento (velocidad limitada), rojo = caído (no se mueve)
+function pintarEnlace(e){
+  if (!e) { led('ledEnl', ''); $('tEnl').textContent = '—'; return; }
+  led('ledEnl', e.estado === 'ok' ? 'ok' : e.estado === 'lento' ? 'warn' : 'bad');
+  const ms = e.p95_ms ?? e.ultimo_ms;
+  $('tEnl').textContent = e.estado === 'caido' ? 'caído' : (ms != null ? Math.round(ms) + ' ms' : '…');
+  const d = [];
+  if (e.p50_ms != null) d.push(`ida y vuelta: mediana ${e.p50_ms} ms · p95 ${e.p95_ms} ms · máx ${e.max_ms} ms`);
+  if (e.perdida_pct != null) d.push(`pérdida ${e.perdida_pct} %`);
+  if (e.mayor_corte_ms) d.push(`mayor corte ${Math.round(e.mayor_corte_ms)} ms`);
+  if (e.rssi_dbm != null) d.push(`señal ${e.rssi_dbm} dBm · canal ${e.canal}`);
+  if (e.reconexiones) d.push(`reconexiones WiFi: ${e.reconexiones}`);
+  d.push(`firmware ${e.firmware}` + (e.mide_cada_orden ? '' : ' (mide con un STATUS a la vez)'));
+  $('pEnl').title = `Enlace con la ESP32 (últimos ${e.ventana_s} s)\n` + d.join('\n');
+}
+const pct = (v, max) => Math.max(0, Math.min(100, v / max * 100)) + '%';
+
+async function motores(){
+  try{
+    const r = await (await fetch('/api/motores')).json();
+    ultMotores = r; conectada = r.conectada;
+    led('ledEsp', r.conectada ? 'ok' : 'bad');
+    $('tEsp').textContent = r.conectada ? 'conectados' : 'sin conexión';
+    $('tPuerto').textContent = r.puerto ? r.puerto.split('/').pop() : '';
+    const e = r.enlace || {};
+    pintarEnlace(r.enlace);
+    let aviso = '';
+    if (!r.conectada) aviso = '⚠ Motores sin conexión: ' + (r.error || 'revisa que la ESP32 tenga batería y esté unida a la WiFi del robot') + '. Las teclas no moverán el robot.';
+    else if (e.estado === 'caido') aviso = '⚠ La ESP32 no responde a tiempo: las órdenes de movimiento se rechazan hasta que el enlace vuelva.';
+    else if (e.estado === 'lento') aviso = `⚠ Enlace lento con la ESP32 (p95 ${e.p95_ms ?? '—'} ms, pérdida ${e.perdida_pct ?? '—'} %): velocidad limitada al ${e.vel_max} %.`;
+    const al = $('alerta');
+    al.classList.toggle('on', !!aviso);
+    al.textContent = aviso;
+    const t = r.telemetria || {};
+    if (t.modo !== undefined){
+      led('ledImu', t.imuOk ? 'ok' : 'warn'); $('tImu').textContent = t.imuOk ? 'ok' : 'sin MPU6050';
+      $('aguja').style.transform = `rotate(${t.yawAct}deg)`; $('yawTxt').textContent = Math.round(t.yawAct) + '°';
+      $('dist').innerHTML = t.distRec.toFixed(1) + ' <small>cm</small>';
+      $('obj').innerHTML = (t.distMode ? t.distObj.toFixed(0) : '—') + ' <small>cm</small>';
+      $('err').textContent = t.errYaw.toFixed(1) + '°';
+      $('adj').innerHTML = t.adjPwm + ' <small>pwm</small>';
+      $('fIzq').textContent = t.frecIzq.toFixed(0) + ' Hz'; $('bfIzq').style.width = pct(t.frecIzq, 300);
+      $('fDer').textContent = t.frecDer.toFixed(0) + ' Hz'; $('bfDer').style.width = pct(t.frecDer, 300);
+      $('pIzq').textContent = t.pwmIzq; $('bpIzq').style.width = pct(t.pwmIzq, 620);
+      $('pDer').textContent = t.pwmDer; $('bpDer').style.width = pct(t.pwmDer, 620);
+      $('hIzq').textContent = 'Hall ' + (t.okIzq ? '✓' : '✗'); $('hDer').textContent = 'Hall ' + (t.okDer ? '✓' : '✗');
+      $('tSync').textContent = t.syncEst || '';
+      $('bSync').classList.toggle('on', t.syncOn); $('bInv').classList.toggle('on', t.invYaw);
+      if (!manejando && t.modo === 'STOP') $('orden').textContent = 'DETENIDO';
+      if (t.distMode) $('orden').textContent = 'DISTANCIA';
+    } else { led('ledImu', ''); $('tImu').textContent = '—'; }
+    $('log').textContent = (r.eventos && r.eventos.length) ? r.eventos.slice().reverse().join('\n') : 'Sin eventos.';
+  }catch(e){ led('ledEsp','bad'); $('tEsp').textContent = 'panel sin conexión'; pintarEnlace(null); }
+}
+async function sistema(){
+  try{
+    const d = await (await fetch('/api/estado')).json();
+    $('tRed').textContent = d.red; led('ledRed', d.red_nivel || 'ok');
+    $('tTemp').textContent = d.temperatura_c + ' °C';
+  }catch(e){}
+}
+// ======================= consola: pestañas, plano, mapeo, mapas
+let pagina = 'conducir';
+// Cada pestaña (y cada mapa) tiene su enlace: …:6395/#mapear, #mapas, #mapas/mapa3d_AAAAMMDD_HHMMSS
+function irA(destino){
+  const [pg, arg] = String(destino || '').split('/');
+  const t = document.querySelector(`.tab[data-pg="${pg}"]`); if (!t) return;
+  pagina = pg;
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
+  document.querySelectorAll('.pg').forEach(x => x.classList.toggle('on', x.id === 'pg-' + pagina));
+  camViva = null; camara();                 // el video se muestra solo en la pestaña visible
+  if (pagina === 'calibrar') cargarCal();
+  if (pagina === 'mapas') cargarMapas().then(() => { if (arg && arg !== mapaSel && mapas.some(m => m.base === arg)) escogerMapa(arg); });
+  const hash = '#' + (pagina === 'mapas' && mapaSel ? 'mapas/' + mapaSel : pagina);   // escogerMapa pone el del mapa nuevo
+  if (location.hash !== hash) history.replaceState(null, '', hash);
+}
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => irA(t.dataset.pg)));
+addEventListener('hashchange', () => irA(location.hash.slice(1)));
+
+const esc = t => String(t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+// Dibuja un plano (imagen + meta) con robot y lugares, ajustado al canvas
+function dibujarPlano(cv, img, meta, lugares, pose){
+  const r = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  cv.width = r.width * dpr; cv.height = r.height * dpr;
+  const g = cv.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,r.width,r.height);
+  if (!img || !meta) return;
+  // encuadre: el plano completo con margen; se incluyen robot y lugares
+  const esc_ = Math.min(r.width / meta.w, r.height / meta.h) * 0.94;
+  const ox = (r.width - meta.w * esc_) / 2, oy = (r.height - meta.h * esc_) / 2;
+  g.imageSmoothingEnabled = false;
+  g.drawImage(img, ox, oy, meta.w * esc_, meta.h * esc_);
+  const aPix = (x, y) => [ox + (x - meta.origen[0]) / meta.res * esc_,
+                          oy + (meta.h - (y - meta.origen[1]) / meta.res) * esc_];
+  // cuadrícula de 1 m
+  g.strokeStyle = '#ffffff10'; g.lineWidth = 1; const paso = esc_ / meta.res;
+  if (paso > 8){ for (let x = ox % paso; x < r.width; x += paso){ g.beginPath(); g.moveTo(x,0); g.lineTo(x,r.height); g.stroke(); }
+                 for (let y = oy % paso; y < r.height; y += paso){ g.beginPath(); g.moveTo(0,y); g.lineTo(r.width,y); g.stroke(); } }
+  (lugares || []).forEach((l, i) => {
+    const [x, y] = aPix(l.x, l.y);
+    g.fillStyle = '#ffb547'; g.beginPath(); g.arc(x, y, 7, 0, 7); g.fill();
+    g.fillStyle = '#2a1800'; g.font = 'bold 10px system-ui'; g.textAlign = 'center'; g.fillText(i + 1, x, y + 3.5);
+    g.fillStyle = '#ffd89a'; g.font = '12px system-ui'; g.fillText(l.nombre, x, y - 12);
+  });
+  if (pose){
+    const [x, y] = aPix(pose.x, pose.y);
+    g.save(); g.translate(x, y); g.rotate(-pose.yaw);
+    g.fillStyle = '#2ee6c533'; g.beginPath(); g.arc(0,0,16,0,7); g.fill();
+    g.fillStyle = '#2ee6c5'; g.beginPath(); g.moveTo(13,0); g.lineTo(-8,8); g.lineTo(-4,0); g.lineTo(-8,-8); g.closePath(); g.fill();
+    g.restore();
+  }
+}
+
+const imgVivo = new Image(); let metaVivo = null, tPlanoCargado = 0;
+// Mapa de calor en vivo: mientras se mira, se le pide a mapa_web.py (GPU) cada 1.2 s
+let calorVivo = false, tVistaPedida = 0, tVistaVista = 0, sinVistas = false;   // sinVistas: el servidor no tiene /api/vista
+// Con un servidor web anterior (falta reiniciar el servicio) las vistas de la GPU responden 404.
+const AVISO_REINICIAR = 'Falta reiniciar el servidor web para ver esta vista: sudo systemctl restart robot-web';
+$('bCalorVivo').addEventListener('click', () => {
+  calorVivo = !calorVivo; tVistaPedida = 0; $('bCalorVivo').classList.toggle('on', calorVivo); consolaTick();
+});
+async function consolaTick(){
+  let c;
+  try { c = await (await fetch('/api/consola')).json(); } catch(e){ return; }
+  // --- estado del mapeo
+  const b = $('bMapear');
+  // quién mapea: el servicio robot-mapeo (2D y 3D) o el panel Tk (solo 3D)
+  const servicio = c.panel && c.dueno === 'servicio', ocupado = c.mapeando || c.preparando || c.guardando;
+  $('tipoMap').classList.toggle('on', servicio && !ocupado);
+  if (servicio){
+    // 2D siempre por defecto: el 3D gasta casi 3 veces la RAM y la CPU y solo aparece con
+    // MAPEO_3D=si en robot.conf
+    if (!tipoElegido || !c.mapeo_3d) tipoMapeo = '2d';
+    document.querySelectorAll('#tipoMap [data-tipo]').forEach(x => {
+      const conectado = x.dataset.tipo === '2d' ? c.lidar_conectado : c.camara_conectada;
+      x.style.display = x.dataset.tipo === '3d' && !c.mapeo_3d ? 'none' : '';
+      x.classList.toggle('on', x.dataset.tipo === tipoMapeo);
+      x.querySelector('small').textContent = conectado ? (x.dataset.tipo === '2d' ? 'liviano, mapa de calor' : 'con colores y objetos')
+        : (x.dataset.tipo === '2d' ? 'LIDAR no conectado' : 'cámara no conectada');
+    });
+  }
+  const es2d = (ocupado ? c.tipo : (servicio ? tipoMapeo : '3d')) === '2d';
+  // el panel Tk solo hace mapas 3D: con el 3D apagado, desde la web se mapea con el servicio
+  const soloPanel3d = c.panel && !servicio && !ocupado && !c.mapeo_3d;
+  const aviso = !c.panel ? 'Enciende el servicio en la Orin: systemctl --user start robot-mapeo (o abre el panel con «delivery»).'
+    : soloPanel3d ? 'Ahora atiende el panel Tk, que solo hace mapas 3D, y el 3D está apagado (gasta casi 3 veces la RAM y la CPU del 2D). '
+      + 'Para mapear en 2D desde aquí, instala una vez el servicio de mapeo: ~/Documents/ROS/comandos/instalar_mapeo_web.sh. Si ya está instalado, cierra el panel.' : '';
+  if (aviso){ $('respMapeo').textContent = aviso; $('respMapeo').className = 'resp bad'; avisoMapeo = true; }
+  else if (avisoMapeo){ $('respMapeo').textContent = ''; $('respMapeo').className = 'resp'; avisoMapeo = false; }
+  if (!c.panel || soloPanel3d){
+    $('tMapeo').textContent = c.panel ? 'lo atiende el panel Tk' : 'sin servicio de mapeo'; b.disabled = true;
+    b.textContent = 'Mapeo no disponible'; b.className = 'big go';
+  } else if (c.guardando){
+    $('tMapeo').textContent = 'guardando…'; b.disabled = true; b.textContent = '… GUARDANDO EL MAPA'; b.className = 'big end';
+  } else if (c.mapeando || c.preparando){
+    $('tMapeo').textContent = c.mapeando ? `mapeando «${c.zona || ''}»${c.tipo ? ' · ' + c.tipo.toUpperCase() : ''}`
+      : (c.tipo === '2d' ? 'encendiendo el LIDAR…' : 'preparando cámara…');
+    b.disabled = !c.mapeando; b.textContent = '■ TERMINAR Y GUARDAR'; b.className = 'big end';
+  } else {
+    $('tMapeo').textContent = 'listo'; b.disabled = false; b.textContent = '▶ EMPEZAR A MAPEAR'; b.className = 'big go';
+  }
+  b.dataset.accion = (c.mapeando || c.preparando) ? 'terminar' : 'mapear';
+  $('kNodos').textContent = es2d ? 'Área' : 'Nodos';
+  $('kOdom').textContent = es2d ? 'Recorrido' : 'Seguimiento';
+  const q = c.odom_q;
+  if (es2d){
+    $('mNodos').textContent = c.mapeando && c.area_m2 != null ? c.area_m2 + ' m²' : '—';
+    $('mOdom').textContent = c.mapeando && c.recorrido_m != null ? c.recorrido_m.toFixed(1) + ' m' : '—';
+  } else {
+    $('mNodos').textContent = c.mapeando ? c.nodos : '—';
+    $('mOdom').innerHTML = (c.mapeando && q !== null && q !== undefined)
+      ? `<span style="color:${q >= 100 ? 'var(--ok)' : q >= 50 ? 'var(--warn)' : 'var(--bad)'}">${q >= 100 ? 'bien' : q >= 50 ? 'débil' : 'perdido'}</span>` : '—';
+  }
+  // guía del mapeo (la misma que dice el bafle): mientras mapea y hasta 1 min después
+  const g = c.guia, guiaVigente = g && g.texto && (ocupado || Date.now() / 1000 - (g.t || 0) < 60);
+  $('guiaMapeo').className = 'guia' + (guiaVigente ? ' on ' + (g.nivel || 'info') : '');
+  $('guiaMapeo').textContent = guiaVigente ? g.texto : '';
+  $('mLug').textContent = c.mapeando ? (c.lugares || []).length : '—';
+  $('bLugar').disabled = !c.mapeando;
+  if (c.respuesta && c.respuesta.t > (window._tResp || 0)){
+    window._tResp = c.respuesta.t;
+    const destino = c.respuesta.texto.startsWith('Lugar') || c.respuesta.texto.includes('sé dónde') || c.respuesta.texto.includes('nombre') ? 'respLugar'
+      : /xplora/.test(c.respuesta.texto) ? 'respAgente' : 'respMapeo';
+    $(destino).textContent = c.respuesta.texto; $(destino).className = 'resp ' + (c.respuesta.ok ? 'ok' : 'bad');
+  }
+  $('listaVivo').innerHTML = (c.lugares || []).length
+    ? c.lugares.map((l, i) => `<div class="item"><div class="pin">${i + 1}</div><div class="n">${esc(l.nombre)}<small>x ${l.x.toFixed(2)} · y ${l.y.toFixed(2)}</small></div></div>`).join('')
+    : `<div class="vacia">${c.mapeando ? 'Aún no hay lugares: maneja hasta uno y márcalo.' : 'Los lugares se marcan mientras mapeas.'}</div>`;
+  // --- plano en vivo
+  const p = c.plano;
+  if (p && p.t_mapa && p.t_mapa !== tPlanoCargado && (c.mapeando || c.guardando)){
+    tPlanoCargado = p.t_mapa; metaVivo = p;
+    imgVivo.src = '/api/plano.png?t=' + p.t_mapa;
+  } else if (p) { metaVivo = Object.assign(metaVivo || {}, p); }
+  const hayPlano = (c.mapeando || c.guardando) && metaVivo && metaVivo.w;
+  $('msgVivo').style.display = hayPlano ? 'none' : 'flex';
+  $('msgVivo').textContent = c.mapeando ? 'Esperando el primer plano… muévete un poco.' : 'Empieza a mapear para ver el plano.';
+  $('tPlano').textContent = hayPlano ? `${(metaVivo.w * metaVivo.res).toFixed(1)} × ${(metaVivo.h * metaVivo.res).toFixed(1)} m` : '—';
+  if (pagina === 'mapear' && hayPlano && imgVivo.complete)
+    dibujarPlano($('cvVivo'), imgVivo, metaVivo, c.lugares, (Date.now()/1000 - (p.t_pose || 0) < 3) ? p.pose : null);
+  const v = c.vista, ahora = Date.now() / 1000;
+  const vigente = calorVivo && hayPlano && v && v.modo === 'calor' && ahora - (v.t || 0) < 5;
+  if (calorVivo && hayPlano && pagina === 'mapear' && ahora - tVistaPedida > 1.2){
+    tVistaPedida = ahora;
+    const caja = $('cvVivo').getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
+    fetch('/api/vista', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({modo: 'calor', yaw: 90, pitch: 90, zoom: 1,
+                            W: Math.round(caja.width * dpr), H: Math.round(caja.height * dpr)})})
+      .then(r => { sinVistas = r.status === 404; }).catch(() => {});
+  }
+  if (vigente && v.t !== tVistaVista){ tVistaVista = v.t; $('imgVivoVista').src = '/api/plano_vista.png?t=' + v.t; }
+  $('imgVivoVista').style.display = vigente ? 'block' : 'none';
+  $('leyVivo').style.display = calorVivo ? 'none' : 'flex';
+  $('infoVivo').textContent = !calorVivo ? '' : vigente ? 'rojo = no cabe · verde = libre'
+    : sinVistas ? AVISO_REINICIAR : hayPlano ? 'calculando distancias en la GPU…' : 'se ve mientras mapeas';
+}
+let tipoMapeo = '2d', tipoElegido = false;      // 2D (LIDAR) o 3D (cámara, solo con MAPEO_3D=si)
+let avisoMapeo = false;                         // respMapeo muestra por qué no se puede mapear
+document.querySelectorAll('#tipoMap [data-tipo]').forEach(x => x.addEventListener('click', () => {
+  tipoMapeo = x.dataset.tipo; tipoElegido = true; consolaTick();
+}));
+$('bMapear').addEventListener('click', async () => {
+  const accion = $('bMapear').dataset.accion || 'mapear';
+  if (accion === 'terminar' && !confirm('¿Terminar y guardar el mapa?')) return;
+  const r = await (await fetch('/api/mapeo', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({accion, nombre: $('zona').value, tipo: tipoMapeo})})).json();
+  $('respMapeo').textContent = r.ok ? (accion === 'mapear' ? `Pedido enviado: encendiendo ${tipoMapeo === '2d' ? 'el LIDAR' : 'la cámara'} y el mapa…` : 'Guardando el mapa…') : r.error;
+  $('respMapeo').className = 'resp ' + (r.ok ? 'ok' : 'bad');
+});
+async function marcar(){
+  const nombre = $('lugar').value.trim();
+  if (!nombre){ $('respLugar').textContent = 'Escribe el nombre del lugar.'; $('respLugar').className = 'resp bad'; return; }
+  const r = await (await fetch('/api/lugar', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({nombre})})).json();
+  $('respLugar').textContent = r.ok ? 'Guardando…' : r.error; $('respLugar').className = 'resp ' + (r.ok ? '' : 'bad');
+  if (r.ok) $('lugar').value = '';
+}
+$('bLugar').addEventListener('click', marcar);
+$('lugar').addEventListener('keydown', e => { if (e.key === 'Enter') marcar(); });
+
+// --- mapas guardados
+let mapas = [], mapaSel = null; const imgGuard = new Image(); let metaGuard = null;
+async function cargarMapas(){
+  try { mapas = await (await fetch('/api/mapas')).json(); } catch(e){ return; }
+  $('tNMapas').textContent = mapas.length;
+  $('listaMapas').innerHTML = mapas.length ? mapas.map(m => `<div class="item clic ${mapaSel === m.base ? 'sel' : ''}" data-base="${m.base}">
+      <div class="pin" style="background:#3aa0ff22;color:var(--acc2)">🗺</div>
+      <div class="n">${esc(m.nombre)}<small>${m.tipo === '2d' ? '2D LIDAR' : '3D'} · ${esc((m.creado || '').replace('T', ' ').slice(0, 16))} · ${m.lugares.length} lugares${m.area_m2 ? ' · ' + m.area_m2 + ' m²' : ''}${m.plano ? '' : ' · sin plano'}</small></div></div>`).join('')
+    : '<div class="vacia">Todavía no hay mapas. Crea uno en MAPEAR.</div>';
+  document.querySelectorAll('#listaMapas .item').forEach(el => el.addEventListener('click', () => escogerMapa(el.dataset.base)));
+}
+async function escogerMapa(base){
+  mapaSel = base; const m = mapas.find(x => x.base === base); cargarMapas();
+  if (pagina === 'mapas') history.replaceState(null, '', '#mapas/' + base);
+  $('tMapaSel').textContent = m.nombre;
+  $('listaLugares').innerHTML = m.lugares.length ? m.lugares.map((l, i) => `<div class="item"><div class="pin">${i + 1}</div>
+      <div class="n">${esc(l.nombre)}<small>x ${l.x.toFixed(2)} · y ${l.y.toFixed(2)}</small></div>
+      <button class="btn sm" data-ir="${i}">Ir ▶</button></div>`).join('')
+    : '<div class="vacia">Este mapa no tiene lugares marcados.</div>';
+  document.querySelectorAll('[data-ir]').forEach(b => b.addEventListener('click', async () => {
+    const r = await (await fetch('/api/ir', {method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({mapa: base, lugar: +b.dataset.ir})})).json();
+    $('respIr').textContent = r.ok ? 'En camino…' : r.error; $('respIr').className = 'resp ' + (r.ok ? 'ok' : 'bad');
+  }));
+  metaGuard = null; imgGuard.onload = null;
+  $('imgGuardVista').style.display = 'none'; dibujarPlano($('cvGuardado'));
+  // por defecto, el mapa de calor (si el mapa tiene su nube 3D); si no, el plano 2D
+  Object.assign(vistaG, {modo: m.nube ? 'calor' : 'plano', yaw: 90, pitch: 90, zoom: 1});
+  if (!m.nube && !m.plano){
+    pintarBarra(); $('msgGuardado').style.display = 'flex';
+    $('msgGuardado').textContent = m.nube === undefined ? AVISO_REINICIAR
+      : 'Este mapa no tiene plano 2D ni nube 3D guardada: vuelve a mapear la zona.';
+    return;
+  }
+  if (m.plano){
+    try { metaGuard = await (await fetch(`/api/mapa/${base}.json`)).json(); } catch(e){}
+    imgGuard.onload = () => { if (mapaSel === base && vistaG.modo === 'plano') mostrarModo(); };
+    imgGuard.src = `/api/mapa/${base}.png?t=` + Date.now();
+  }
+  mostrarModo();
+}
+
+// --- vistas de los mapas guardados: calor, real (2D / 2.5D) en la GPU de la Orin, o el plano 2D
+const vistaG = {modo: 'calor', yaw: 90, pitch: 90, zoom: 1};
+let vistaPend = false, vistaOtra = false, urlVista = null;
+function pintarBarra(){
+  const m = mapas.find(x => x.base === mapaSel) || {};
+  document.querySelectorAll('#vbarGuard [data-vmodo]').forEach(b => {
+    b.classList.toggle('on', b.dataset.vmodo === vistaG.modo);
+    b.disabled = !mapaSel || (b.dataset.vmodo === 'plano' ? !m.plano : !m.nube);
+  });
+  const en3d = !!mapaSel && vistaG.modo !== 'plano' && !!m.nube;
+  document.querySelectorAll('#vbarGuard [data-vver], #vbarGuard [data-vgiro], #vbarGuard [data-vzoom]').forEach(b => b.disabled = !en3d);
+  document.querySelector('#vbarGuard [data-vver="arriba"]').classList.toggle('on', en3d && vistaG.pitch === 90);
+  document.querySelector('#vbarGuard [data-vver="25d"]').classList.toggle('on', en3d && vistaG.pitch !== 90);
+}
+function mostrarModo(){
+  const m = mapas.find(x => x.base === mapaSel); if (!m) return;
+  pintarBarra();
+  const plano2d = vistaG.modo === 'plano';
+  $('leyGuard').style.display = plano2d ? 'flex' : 'none';
+  if (plano2d){
+    $('imgGuardVista').style.display = 'none';
+    $('infoGuard').textContent = m.nube === undefined ? 'calor y 2.5D: falta reiniciar robot-web' : '';
+    const listo = metaGuard && imgGuard.complete && imgGuard.naturalWidth;
+    $('msgGuardado').style.display = listo ? 'none' : 'flex';
+    $('msgGuardado').textContent = 'Cargando el plano…';
+    if (listo) dibujarPlano($('cvGuardado'), imgGuard, metaGuard, m.lugares, null);
+  } else pedirVista();
+}
+async function pedirVista(){
+  if (!mapaSel || vistaG.modo === 'plano') return;
+  if (vistaPend){ vistaOtra = true; return; }     // una a la vez: la última pedida gana
+  vistaPend = true; vistaOtra = false;
+  const base = mapaSel, caja = $('cvGuardado').getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
+  const q = new URLSearchParams({modo: vistaG.modo, yaw: vistaG.yaw, pitch: vistaG.pitch, zoom: vistaG.zoom.toFixed(3),
+    W: Math.round(Math.min(1920, Math.max(320, caja.width * dpr))), H: Math.round(Math.min(1200, Math.max(240, caja.height * dpr)))});
+  const t0 = performance.now();
+  $('infoGuard').textContent = 'dibujando…';
+  const aviso = setTimeout(() => { $('infoGuard').textContent = 'preparando la GPU (la primera vez tarda unos 10 s)…'; }, 1500);
+  try{
+    const r = await fetch(`/api/mapa/${base}/vista.png?` + q);
+    if (r.status === 404) throw new Error(AVISO_REINICIAR);    // el mapa sale de la lista: 404 = servidor anterior
+    if (!r.ok){ const e = await r.json().catch(() => ({})); throw new Error(e.error || 'error ' + r.status); }
+    const blob = await r.blob();
+    if (base === mapaSel && vistaG.modo !== 'plano'){
+      if (urlVista) URL.revokeObjectURL(urlVista);
+      urlVista = URL.createObjectURL(blob);
+      $('imgGuardVista').src = urlVista; $('imgGuardVista').style.display = 'block'; $('msgGuardado').style.display = 'none';
+      $('infoGuard').textContent = `${((performance.now() - t0) / 1000).toFixed(1)} s · ${r.headers.get('X-Vista-Gpu') === '1' ? 'GPU' : 'CPU'}`;
+    }
+  }catch(e){
+    if (base === mapaSel){
+      $('infoGuard').textContent = ''; $('imgGuardVista').style.display = 'none';
+      $('msgGuardado').style.display = 'flex'; $('msgGuardado').textContent = '⚠ ' + e.message;
+    }
+  }
+  clearTimeout(aviso);
+  vistaPend = false;
+  if (vistaOtra) pedirVista();
+}
+document.querySelectorAll('#vbarGuard [data-vmodo]').forEach(b => b.addEventListener('click', () => { vistaG.modo = b.dataset.vmodo; mostrarModo(); }));
+document.querySelectorAll('#vbarGuard [data-vver]').forEach(b => b.addEventListener('click', () => {
+  Object.assign(vistaG, b.dataset.vver === 'arriba' ? {yaw: 90, pitch: 90, zoom: 1} : {yaw: 45, pitch: 38, zoom: 1});
+  pintarBarra(); pedirVista();
+}));
+document.querySelectorAll('#vbarGuard [data-vgiro]').forEach(b => b.addEventListener('click', () => { vistaG.yaw = (vistaG.yaw + +b.dataset.vgiro) % 360; pedirVista(); }));
+document.querySelectorAll('#vbarGuard [data-vzoom]').forEach(b => b.addEventListener('click', () => {
+  vistaG.zoom = Math.min(8, Math.max(0.3, vistaG.zoom * +b.dataset.vzoom)); pedirVista();
+}));
+pintarBarra();
+let tRedim = null;
+addEventListener('resize', () => {
+  if (pagina !== 'mapas' || !mapaSel) return;
+  clearTimeout(tRedim); tRedim = setTimeout(mostrarModo, 400);
+});
+setInterval(consolaTick, 700); consolaTick();
+
+// ======================= explorar solo (agente con el LIDAR)
+// robot_web.py solo le obedece al agente con el permiso que da EXPLORAR; cualquier orden de una
+// persona (STOP, teclas, mover) se lo quita. Esta página, si lo encendió, lo supervisa: le manda
+// un latido cada 0.5 s y, sin latido 2 s, el agente se detiene.
+let agenteMio = false, agenteVivo = false, agente = null, tPedidoAgente = 0;
+const ESTADOS_AGENTE = {AVANZA:'avanzando', OBSTACULO:'obstáculo', BUSCA:'buscando', GIRA:'girando',
+  RETROCEDE:'retrocede', ATASCADO:'atascado', SIN_LIDAR:'sin LIDAR', SIN_ENLACE:'sin enlace',
+  SIN_MOTORES:'sin motores', GIRO_INVERTIDO:'giro al revés', APAGADO:'apagado'};
+const ORDENES_AGENTE = {FWD:'adelante', REV:'atrás', LEFT:'arco izq.', RIGHT:'arco der.', ROTL:'gira izq.',
+  ROTR:'gira der.', STOP:'quieto'};
+function respAgente(texto, ok){ $('respAgente').textContent = texto || ''; $('respAgente').className = 'resp ' + (ok ? 'ok' : 'bad'); }
+async function pedirAgente(datos){
+  try {
+    const r = await fetch('/api/agente', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(datos)});
+    if (r.status === 404) return {ok: false, error: AVISO_REINICIAR};
+    return await r.json();
+  } catch(e){ return {ok: false, error: 'No hay conexión con el robot.'}; }
+}
+function detenerAgente(){
+  agenteMio = false; $('confAgente').classList.remove('on');
+  post('/api/agente', {accion: 'detener'});
+}
+$('bExplorar').addEventListener('click', () => {
+  if (agenteVivo || agenteMio){ detenerAgente(); respAgente('Deteniendo…', true); return; }
+  $('confAgente').classList.toggle('on');
+});
+$('bCancAgente').addEventListener('click', () => $('confAgente').classList.remove('on'));
+$('bConfAgente').addEventListener('click', async () => {
+  $('confAgente').classList.remove('on');
+  tPedidoAgente = Date.now();
+  const r = await pedirAgente({accion: 'explorar', nombre: $('zona').value});
+  agenteMio = !!r.ok; tPedidoAgente = Date.now();
+  respAgente(r.ok ? 'Encendiendo el agente (y el LIDAR si hacía falta)…' : r.error, r.ok);
+  agenteTick();
+});
+setInterval(() => {
+  if (!agenteMio || document.hidden) return;
+  const enviado = Date.now();         // una respuesta de antes de pulsar EXPLORAR no cuenta
+  fetch('/api/agente/latido', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})
+    .then(r => r.json()).then(r => { if (!r.ok && enviado > tPedidoAgente) agenteMio = false; }).catch(() => {});
+}, 500);
+
+function dibujarRadar(a){
+  const cv = $('cvRadar'), caja = cv.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  cv.width = caja.width * dpr; cv.height = caja.height * dpr;
+  const g = cv.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0, 0, caja.width, caja.height);
+  const R = Object.assign({ancho: .5, largo: .55, d_parar: .35, d_lento: 1, margen: .08, margen_duro: .04}, a.robot || {});
+  const k = Math.min(caja.width / 6, caja.height / 4.2);            // px por metro
+  const cx = caja.width / 2, cy = caja.height * 0.7;
+  const P = (x, y) => [cx - y * k, cy - x * k];                       // x adelante (arriba), y izquierda
+  g.strokeStyle = '#ffffff12'; g.lineWidth = 1; g.fillStyle = '#ffffff45'; g.font = '11px system-ui'; g.textAlign = 'left';
+  for (let m = 1; m <= 5; m++){ g.beginPath(); g.arc(cx, cy, m * k, 0, 7); g.stroke(); if (m <= 3) g.fillText(m + ' m', cx + 4, cy - m * k - 3); }
+  // pasillo: ámbar = va más lento (margen completo), rojo = se detiene (margen justo)
+  const medio = R.ancho / 2 + R.margen, duro = R.ancho / 2 + R.margen_duro, nariz = R.largo / 2;
+  const franja = (x0, x1, m, color) => { const [ax, ay] = P(x1, m), [bx, by] = P(x0, -m); g.fillStyle = color; g.fillRect(ax, ay, bx - ax, by - ay); };
+  franja(nariz, nariz + R.d_lento, medio, '#ffb5471c');
+  franja(nariz, nariz + R.d_parar, duro, '#ff546838');
+  g.setLineDash([4, 4]); g.strokeStyle = '#3aa0ff66';
+  g.beginPath(); g.arc(cx, cy, (Math.hypot(R.largo / 2, R.ancho / 2) + 0.03) * k, 0, 7); g.stroke(); g.setLineDash([]);
+  if (a.rumbo != null && a.estado === 'GIRA'){
+    const t = a.rumbo * Math.PI / 180, [ex, ey] = P(1.6 * Math.cos(t), 1.6 * Math.sin(t));
+    g.strokeStyle = '#2ee6c5'; g.lineWidth = 2; g.setLineDash([6, 5]);
+    g.beginPath(); g.moveTo(cx, cy); g.lineTo(ex, ey); g.stroke(); g.setLineDash([]);
+    g.fillStyle = '#2ee6c5'; g.beginPath(); g.arc(ex, ey, 4, 0, 7); g.fill();
+  }
+  if (a.objetivo != null){                    // hacia la zona sin explorar (fronteras): violeta
+    const t = a.objetivo * Math.PI / 180, L = Math.abs(a.objetivo) > 90 ? 1.0 : 2.2;
+    const [ex, ey] = P(L * Math.cos(t), L * Math.sin(t)), ang = Math.atan2(ey - cy, ex - cx);
+    g.strokeStyle = '#b48cffcc'; g.lineWidth = 2; g.setLineDash([2, 5]);
+    g.beginPath(); g.moveTo(cx, cy); g.lineTo(ex, ey); g.stroke(); g.setLineDash([]);
+    g.fillStyle = '#b48cff'; g.beginPath(); g.moveTo(ex, ey);
+    g.lineTo(ex - 10 * Math.cos(ang - 0.45), ey - 10 * Math.sin(ang - 0.45));
+    g.lineTo(ex - 10 * Math.cos(ang + 0.45), ey - 10 * Math.sin(ang + 0.45)); g.closePath(); g.fill();
+    const [lx, ly] = P((L + 0.25) * Math.cos(t), (L + 0.25) * Math.sin(t));
+    g.font = '11px system-ui'; g.textAlign = 'center'; g.fillText('por explorar', lx, ly + 4);
+  }
+  for (const [x, y] of a.puntos || []){
+    const frena = Math.abs(y) <= duro && x > 0 && x - nariz <= R.d_parar;
+    const lento = Math.abs(y) <= medio && x > 0 && x - nariz <= R.d_lento;
+    g.fillStyle = frena ? '#ff5468' : lento ? '#ffb547' : '#cfe1f5';
+    const [sx, sy] = P(x, y); g.fillRect(sx - 1.6, sy - 1.6, 3.2, 3.2);
+  }
+  const [rx, ry] = P(R.largo / 2, R.ancho / 2);
+  g.fillStyle = '#2ee6c533'; g.strokeStyle = '#2ee6c5'; g.lineWidth = 2;
+  g.fillRect(rx, ry, R.ancho * k, R.largo * k); g.strokeRect(rx, ry, R.ancho * k, R.largo * k);
+  const [nx, ny] = P(R.largo / 2 + 0.12, 0), [ix, iy] = P(R.largo / 2 - 0.05, 0.1), [dx, dy] = P(R.largo / 2 - 0.05, -0.1);
+  g.fillStyle = '#2ee6c5'; g.beginPath(); g.moveTo(nx, ny); g.lineTo(ix, iy); g.lineTo(dx, dy); g.closePath(); g.fill();
+}
+
+async function agenteTick(){
+  const enviado = Date.now();
+  let a; try { a = await (await fetch('/api/agente')).json(); } catch(e){ return; }   // servidor viejo: 404
+  agente = a; agenteVivo = !!(a && a.vivo);
+  // lo frenaron (STOP, teclas, otra página); una respuesta pedida antes de EXPLORAR no cuenta
+  if (agenteMio && a && !a.permitido && enviado > tPedidoAgente) agenteMio = false;
+  if (agenteMio && !agenteVivo && Date.now() - tPedidoAgente > 25000){  // no arrancó: el motivo sale en «Mapeo»
+    agenteMio = false; detenerAgente(); respAgente('El agente no arrancó: mira el mensaje del mapeo, arriba.', false);
+  }
+  const b = $('bExplorar');
+  $('pAgente').style.display = agenteVivo ? 'flex' : 'none';
+  $('tAgentePill').textContent = agenteVivo ? (ESTADOS_AGENTE[a.estado] || a.estado || '…') : '—';
+  if (agenteVivo){
+    b.className = 'big alto'; b.textContent = '■ DETENER'; b.disabled = false;
+    $('tAgente').textContent = agenteMio ? 'explorando · esta página lo supervisa' : 'explorando · lo supervisa otra página';
+  } else {
+    b.className = 'big go'; b.textContent = agenteMio ? '… ENCENDIENDO (clic para cancelar)' : '🤖 EXPLORAR SOLO';
+    $('tAgente').textContent = a ? 'quieto' : '—';
+  }
+  $('aEstado').textContent = agenteVivo ? (ESTADOS_AGENTE[a.estado] || a.estado || '—') : '—';
+  $('aOrden').textContent = agenteVivo ? (ORDENES_AGENTE[a.cmd] || a.cmd || '—') + (a.vel ? ' ' + a.vel + '%' : '') : '—';
+  $('aFrente').textContent = agenteVivo && a.frente_m != null ? a.frente_m.toFixed(2) + ' m' : agenteVivo ? 'libre' : '—';
+  const f = agenteVivo ? a.frontera : null, completo = a && a.fin === 'completo' && a.edad_s != null && a.edad_s < 60;
+  const vF = $('aFront');
+  vF.textContent = completo ? 'nada ✓' : !f ? '—'
+    : f.estado === 'ok' ? f.fronteras + (f.fronteras === 1 ? ' zona' : ' zonas')
+    : f.estado === 'sin_fronteras' ? 'nada' : f.estado === 'inalcanzable' ? 'fuera de alcance' : '—';
+  if (f && f.estado === 'ok' && f.dist_m != null){                  // a cuánto queda la más conveniente
+    const sm = document.createElement('small'); sm.style.display = 'block'; sm.textContent = 'a ' + f.dist_m.toFixed(1) + ' m'; vF.appendChild(sm);
+  }
+  $('aFront').parentElement.title = f && f.area_m2 != null ? f.area_m2 + ' m² mapeados'
+    : 'Zonas del mapa que aún no se ven (fronteras) y el camino hasta la más conveniente';
+  // la última frase del agente y, ya apagado, por qué se detuvo (1 min)
+  const texto = a && a.texto && (agenteVivo || (a.edad_s != null && a.edad_s < 60)) ? a.texto : '';
+  const nivel = !a ? 'info' : ['ATASCADO','SIN_LIDAR','SIN_ENLACE','SIN_MOTORES','GIRO_INVERTIDO'].includes(a.estado) ? 'error'
+    : a.estado === 'APAGADO' && a.fin === 'completo' ? 'ok'
+    : ['OBSTACULO','RETROCEDE','APAGADO'].includes(a.estado) ? 'aviso' : 'ok';
+  $('aTexto').className = 'guia' + (texto ? ' on ' + nivel : ''); $('aTexto').textContent = texto;
+  const hayPuntos = agenteVivo && (a.puntos || []).length;
+  $('msgRadar').style.display = hayPuntos ? 'none' : 'flex';
+  $('msgRadar').textContent = agenteVivo ? 'Esperando el LIDAR…' : 'El robot avanza solo con el LIDAR y va haciendo el mapa 2D.';
+  if (pagina === 'mapear') { if (hayPuntos) dibujarRadar(a); else $('cvRadar').getContext('2d').clearRect(0, 0, $('cvRadar').width, $('cvRadar').height); }
+}
+(function cicloAgente(){                       // rápido mientras se mira o explora; lento si no
+  const rapido = agenteVivo || agenteMio || pagina === 'mapear';
+  agenteTick().finally(() => setTimeout(cicloAgente, rapido ? 300 : 1500));
+})();
+$('pAgente').addEventListener('click', () => irA('mapear'));
+
+// ======================= CALIBRAR: revisión, enlace, ruedas, IMU y medidas (comandos/calibracion.py)
+let cal = null, calVio = {}, enlMidiendo = false, medEditadas = false;
+const SIN_CALIBRACION = 'Falta reiniciar el servidor web para usar la calibración: sudo systemctl restart robot-web';
+const LED_NIVEL = {ok:'ok', aviso:'warn', mal:'bad'}, LED_REV = {ok:'ok', ojo:'warn', no:'bad'};
+const GUIA_NIVEL = {ok:'ok', aviso:'aviso', mal:'error'}, TXT_NIVEL = {ok:'bien', aviso:'con avisos', mal:'no pasó'};
+const AYUDA_MEDIDAS = {
+  ROBOT_ANCHO: 'De lado a lado por lo más ancho, ruedas incluidas.',
+  ROBOT_LARGO: 'Del frente a la cola, por lo más largo.',
+  ROBOT_ENTRE_RUEDAS: 'Del centro de una rueda motriz al centro de la otra.',
+  LIDAR_X: 'Del punto medio entre las ruedas al centro del LIDAR: + si queda adelante, − si atrás.',
+  LIDAR_GIRO_GRADOS: 'Hacia dónde mira el 0° del LIDAR, contado desde el frente: + a la izquierda, − a la derecha.',
+};
+const FASES = {FWD:'→ adelante', REV:'← atrás', ROTL:'⟲ girando en el sitio', STOP:'leyendo los sensores…'};
+async function postCal(url, datos){
+  try{
+    const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(datos || {})});
+    if (r.status === 404) return {ok:false, error: SIN_CALIBRACION};
+    return await r.json();
+  }catch(e){ return {ok:false, error:'Sin respuesta del servidor del robot.'}; }
+}
+function guiaCal(id, nivel, texto){ $(id).className = 'guia on ' + (GUIA_NIVEL[nivel] || 'info'); $(id).textContent = texto; }
+function etqCal(id, r, sin){ $(id).className = 'etq ' + (r ? r.nivel : ''); $(id).textContent = r ? `${TXT_NIVEL[r.nivel] || r.nivel} · ${r.fecha}` : sin; }
+async function cargarCal(revisar){
+  try{
+    const resp = await fetch('/api/calibracion' + (revisar ? '?revisar=1' : ''));
+    if (resp.status === 404){
+      $('cSello').textContent = 'SIN CALIBRACIÓN'; $('cSello').className = 'sello mal';
+      $('cFaltan').textContent = SIN_CALIBRACION; return;
+    }
+    cal = await resp.json(); pintarCal();
+  }catch(e){ $('cFaltan').textContent = 'Sin respuesta del servidor del robot.'; }
+}
+function pintarCal(){
+  const r = cal, pr = r.pruebas || {}, rev = r.revision || [];
+  $('cSello').textContent = r.listo ? '✓ LISTO PARA TRABAJAR' : 'FALTA CALIBRAR';
+  $('cSello').className = 'sello ' + (r.listo ? 'ok' : 'falta');
+  $('cFaltan').textContent = r.listo ? 'Revisión, enlace, ruedas, IMU y medidas: todo en orden.' : 'Falta: ' + r.faltan.join(' · ') + '.';
+  const h = new Date(r.t * 1000), dd = n => String(n).padStart(2, '0');
+  $('cFecha').textContent = `revisado a las ${dd(h.getHours())}:${dd(h.getMinutes())}:${dd(h.getSeconds())}`;
+  const malos = rev.filter(i => i.estado === 'no').length, ojos = rev.filter(i => i.estado === 'ojo').length;
+  const med = Object.values(r.medidas || {}), sinMed = med.filter(d => !d.anotada).length;
+  const pasos = [
+    ['cRev', '1 · Revisión', malos ? 'mal' : ojos ? 'aviso' : 'ok', malos ? `${malos} con problemas` : ojos ? `${ojos} para mirar` : 'todo bien'],
+    ['cEnl', '2 · Enlace', pr.enlace?.nivel, pr.enlace ? `${TXT_NIVEL[pr.enlace.nivel]} · ${pr.enlace.fecha}` : 'sin medir'],
+    ['cRue', '3 · Ruedas', pr.ruedas?.nivel, pr.ruedas ? `${TXT_NIVEL[pr.ruedas.nivel]} · ${pr.ruedas.fecha}` : 'sin probar'],
+    ['cImu', '4 · IMU', pr.imu?.nivel, pr.imu ? `${TXT_NIVEL[pr.imu.nivel]} · ${pr.imu.fecha}` : 'sin probar'],
+    ['cMed', '5 · Medidas', sinMed ? 'aviso' : 'ok', sinMed ? `${sinMed > 1 ? 'faltan' : 'falta'} ${sinMed} de ${med.length}` : 'anotadas'],
+  ];
+  $('cPasos').innerHTML = pasos.map(([id, t, n, sub]) =>
+    `<button class="paso" data-ir="${id}"><b><span class="led ${LED_NIVEL[n] || ''}"></span>${t}</b>${esc(sub)}</button>`).join('');
+  let html = '', grupo = null;
+  for (const i of rev){
+    if (i.grupo !== grupo){ grupo = i.grupo; html += `<div class="g">${esc(grupo)}</div>`; }
+    html += `<div class="i ${esc(i.estado)}"><span class="led ${LED_REV[i.estado] || ''}"></span><span class="n">${esc(i.nombre)}</span>` +
+            `<span class="d">${esc(i.detalle)}${i.estado !== 'ok' && i.consejo ? `<span class="c">→ ${esc(i.consejo)}</span>` : ''}</span></div>`;
+  }
+  $('cLista').innerHTML = html || '<div class="vacia">Sin datos de la revisión.</div>';
+  etqCal('cEnlEst', pr.enlace, 'sin medir'); etqCal('cRueEst', pr.ruedas, 'sin probar'); etqCal('cImuEst', pr.imu, 'sin probar');
+  if (pr.enlace && !enlMidiendo) guiaCal('eRes', pr.enlace.nivel, pr.enlace.texto);
+  if (pr.ruedas && !$('rRes').classList.contains('on')) guiaCal('rRes', pr.ruedas.nivel, `Última prueba (${pr.ruedas.fecha}): ${pr.ruedas.texto}`);
+  if (pr.imu && !$('iRes').classList.contains('on')) guiaCal('iRes', pr.imu.nivel, pr.imu.texto);
+  if (r.midiendo_enlace && !enlMidiendo) empezarEnlace();
+  if (!medEditadas){         // no se rehace mientras la persona escribe
+    $('cMedidas').innerHTML = Object.entries(r.medidas || {}).map(([k, d]) =>
+      `<label for="m_${k}">${esc(d.nombre)}<small>${esc(AYUDA_MEDIDAS[k] || '')}${d.anotada ? '' : ' Sin anotar: se usa este valor de fábrica.'}</small></label>` +
+      `<input class="inp${d.anotada ? '' : ' sin'}" id="m_${k}" data-k="${k}" type="text" inputmode="decimal" autocomplete="off" title="Entre ${d.min} y ${d.max}" value="${d.valor}">`).join('');
+    $('cMedEst').className = 'etq ' + (sinMed ? 'aviso' : 'ok');
+    $('cMedEst').textContent = sinMed ? `${sinMed > 1 ? 'faltan' : 'falta'} ${sinMed}` : 'anotadas';
+  }
+}
+$('bRevisar').addEventListener('click', () => { $('cSello').textContent = 'Revisando…'; cargarCal(true); });
+$('cPasos').addEventListener('click', e => { const b = e.target.closest('.paso'); if (b) $(b.dataset.ir).scrollIntoView({behavior:'smooth', block:'start'}); });
+
+// Medidas → robot.conf (el servidor solo acepta números dentro de lo posible)
+$('cMedidas').addEventListener('input', () => { medEditadas = true; });
+$('bMedidas').addEventListener('click', async () => {
+  const medidas = {};
+  document.querySelectorAll('#cMedidas input').forEach(i => medidas[i.dataset.k] = i.value.trim().replace(',', '.'));
+  const r = await postCal('/api/calibracion/medidas', {medidas});
+  $('respMedidas').className = 'resp ' + (r.ok ? 'ok' : 'bad');
+  $('respMedidas').textContent = r.ok ? '✓ Guardadas en robot.conf: el modo Explorar las usa desde la próxima vez que arranque.' : '⚠ ' + r.error;
+  if (r.ok){ medEditadas = false; cargarCal(); }
+});
+
+// Enlace: lo de ahora (de /api/motores) y la medición de 30 s con veredicto
+function pintarEnlaceCal(){
+  const e = ultMotores && ultMotores.enlace; if (!e) return;
+  const ms = v => v == null ? '—' : `${Math.round(v)} <small>ms</small>`;
+  $('eP50').innerHTML = ms(e.p50_ms); $('eP95').innerHTML = ms(e.p95_ms); $('eMax').innerHTML = ms(e.max_ms);
+  $('ePer').innerHTML = e.perdida_pct == null ? '—' : `${e.perdida_pct} <small>%</small>`;
+  const d = [e.estado === 'ok' ? 'enlace bien' : e.estado === 'lento' ? `enlace lento: velocidad limitada al ${e.vel_max} %` : 'enlace caído: no se deja mover'];
+  if (e.rssi_dbm != null) d.push(`señal ${e.rssi_dbm} dBm · canal ${e.canal}`);
+  if (e.mayor_corte_ms) d.push(`mayor corte ${Math.round(e.mayor_corte_ms)} ms`);
+  d.push(`firmware ${e.firmware}`, `últimos ${e.ventana_s} s`);
+  $('eExtra').textContent = d.join(' · ');
+}
+function empezarEnlace(){ enlMidiendo = true; $('bEnlace').disabled = true; $('eBarra').classList.add('on'); $('eRes').className = 'guia'; }
+$('bEnlace').addEventListener('click', async () => {
+  const r = await postCal('/api/calibracion/enlace', {segundos: 30});
+  if (r.ok) empezarEnlace(); else guiaCal('eRes', 'mal', r.error);
+});
+async function enlaceTick(){
+  if (!enlMidiendo) return;
+  try{
+    const p = await (await fetch('/api/calibracion/enlace')).json();
+    if (p.midiendo){
+      $('eProg').style.width = pct(p.transcurrido_s, p.segundos);
+      $('bEnlace').textContent = `📶 MIDIENDO… ${Math.max(0, Math.ceil(p.segundos - p.transcurrido_s))} s`;
+      return;
+    }
+    enlMidiendo = false; $('bEnlace').disabled = false; $('bEnlace').textContent = '📶 MEDIR 30 s';
+    $('eBarra').classList.remove('on'); $('eProg').style.width = '0';
+    if (p.resultado) guiaCal('eRes', p.resultado.nivel, p.resultado.texto);
+    cargarCal();
+  }catch(e){}
+}
+
+// Ruedas: con las ruedas en el aire; la persona dice cómo giró cada una y el servidor da el diagnóstico
+function verRuedas(paso){ ['rPaso1', 'rProbando', 'rPaso2'].forEach(id => $(id).style.display = id === paso ? '' : 'none'); }
+$('rAire').addEventListener('change', e => { $('bRuedas').disabled = !e.target.checked; });
+$('bRuedas').addEventListener('click', async () => {
+  if (!$('rAire').checked) return;
+  calProbando = true; $('rFase').textContent = '…'; verRuedas('rProbando'); $('rRes').className = 'guia';
+  const r = await postCal('/api/calibracion/ruedas', {fase: 'medir', en_el_aire: true});
+  calProbando = false; $('rAire').checked = false; $('bRuedas').disabled = true;
+  if (!r.ok){ verRuedas('rPaso1'); guiaCal('rRes', 'mal', r.error); return; }
+  pintarMedida(r.medida); calVio = {};
+  document.querySelectorAll('.elige .btn').forEach(b => b.classList.remove('sel'));
+  $('bVeredicto').disabled = true; verRuedas('rPaso2');
+});
+$('bRuedasStop').addEventListener('click', parar);
+$('bRepetir').addEventListener('click', () => { verRuedas('rPaso1'); $('rRes').className = 'guia'; });
+function pintarMedida(m){
+  const celda = v => `<td class="${Math.abs(v) < 10 ? 'cero' : v > 0 ? 'mas' : 'menos'}">${v > 0 ? '+' : ''}${v}</td>`;
+  const filas = [['FWD', 'Adelante'], ['REV', 'Atrás'], ['ROTL', 'Giro en el sitio']].filter(([k]) => m.pruebas[k]);
+  $('rTabla').innerHTML = '<tr><th>Pulsos contados</th><th>Rueda izq.</th><th>Rueda der.</th></tr>' +
+    filas.map(([k, n]) => `<tr><td>${n}</td>${celda(m.pruebas[k].izq)}${celda(m.pruebas[k].der)}</tr>`).join('') +
+    (m.yaw_cambio != null ? `<tr><td>Giro del cuerpo (IMU)</td><td colspan="2">${m.yaw_cambio > 0 ? '+' : ''}${m.yaw_cambio}°</td></tr>` : '');
+}
+document.querySelectorAll('.elige').forEach(f => f.querySelectorAll('.btn').forEach(b => b.addEventListener('click', () => {
+  calVio[f.dataset.lado] = b.dataset.v;
+  f.querySelectorAll('.btn').forEach(x => x.classList.toggle('sel', x === b));
+  $('bVeredicto').disabled = !(calVio.izq && calVio.der);
+})));
+$('bVeredicto').addEventListener('click', async () => {
+  const r = await postCal('/api/calibracion/ruedas', {fase: 'veredicto', vio: calVio});
+  if (!r.ok){ guiaCal('rRes', 'mal', r.error); return; }
+  guiaCal('rRes', r.nivel, r.texto); cargarCal();
+});
+
+// IMU: el firmware la recalibra solo con el robot en STOP
+$('bImu').addEventListener('click', async () => {
+  $('bImu').disabled = true; $('bImu').textContent = '🧭 CALIBRANDO… NO LO MUEVAS';
+  const r = await postCal('/api/calibracion/imu');
+  $('bImu').disabled = false; $('bImu').textContent = '🧭 RECALIBRAR IMU';
+  if (!r.ok){ guiaCal('iRes', 'mal', r.error); return; }
+  guiaCal('iRes', r.resultado.nivel, r.resultado.texto); cargarCal();
+});
+setInterval(() => {
+  if (pagina !== 'calibrar') return;
+  pintarEnlaceCal();
+  if (calProbando) $('rFase').textContent = FASES[((ultMotores && ultMotores.orden) || 'STOP').split(' ')[0]] || '…';
+}, 250);
+setInterval(() => { if (pagina === 'calibrar') enlaceTick(); }, 1000);
+setInterval(() => { if (pagina === 'calibrar' && !calProbando && !enlMidiendo) cargarCal(); }, 15000);
+
+let camViva = null;
+async function camara(){
+  try{
+    const c = await (await fetch('/api/camara')).json();
+    if (c.viva !== camViva){
+      camViva = c.viva;
+      $('vacio').classList.toggle('off', c.viva);
+      $('vivo').classList.toggle('on', c.viva);
+      // un solo video, en la pestaña visible (se reconecta cada vez que la cámara vuelve)
+      const url = c.viva ? '/api/camara.mjpg?t=' + Date.now() : '';
+      $('video').src = pagina === 'conducir' ? url : '';
+      $('video2').src = pagina === 'mapear' ? url : '';
+      $('vacio2').style.display = c.viva ? 'none' : 'flex';
+    }
+    $('tCam').textContent = c.viva ? 'en vivo' : 'apagada';
+    if (!c.viva){
+      $('vacioTxt').textContent = !c.panel ? 'El panel del robot está cerrado: ábrelo con «delivery».'
+        : c.pedida ? 'Encendiendo la cámara… (unos segundos)' : 'La cámara está apagada.';
+      $('bCam').style.display = c.panel && !c.pedida ? '' : 'none';
+    }
+  }catch(e){}
+}
+$('bCam').addEventListener('click', () => { post('/api/camara/encender'); $('vacioTxt').textContent = 'Encendiendo la cámara… (unos segundos)'; $('bCam').style.display='none'; });
+new MutationObserver(() => $('ordenCam').textContent = $('orden').textContent)
+  .observe($('orden'), {childList:true, characterData:true, subtree:true});
+setInterval(camara, 1500); camara();
+setInterval(motores, 250); setInterval(sistema, 3000); motores(); sistema();
+if (location.hash.length > 1) irA(location.hash.slice(1));
+</script>
+</body>
+</html>

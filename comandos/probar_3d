@@ -1,0 +1,13 @@
+#!/bin/bash
+# Prueba si los gráficos 3D (OpenGL) llegan a tu PC por "ssh -Y". No mueve nada del robot.
+# Uso desde el PC:  ssh -Y robotic@10.42.0.1 probar_3d
+[ -z "$DISPLAY" ] && { echo "✗ Entraste sin -Y: usa  ssh -Y robotic@10.42.0.1 probar_3d"; exit 1; }
+echo "1) Tarjeta gráfica que se usaría:"
+glxinfo -B 2>&1 | grep -E "renderer string|direct rendering|Error|error" | sed 's/^/   /'
+pcd=$(ls -t ~/Documents/ROS/mapas/3d/*_cloud.pcd 2>/dev/null | head -1)
+[ -z "$pcd" ] && { echo "✗ no hay un mapa .pcd para probar"; exit 1; }
+echo "2) Abriendo el mapa 3D $(basename "$pcd") en tu PC (ciérralo con 'q')…"
+inicio=$(date +%s)
+pcl_viewer -bc 0.08,0.09,0.12 -ps 2 "$pcd" 2>&1 | grep -iE "error|fail|glx|badvalue" | head -5 | sed 's/^/   /'
+echo "   estuvo abierto $(( $(date +%s) - inicio )) s"
+echo "¿Se vio el mapa con colores y se podía girar con el ratón? Cuéntale a Claude cómo se vio."

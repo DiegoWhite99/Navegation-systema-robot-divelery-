@@ -1,0 +1,677 @@
+<title>Bitácora LIDAR-SLAM</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&family=Source+Serif+4:ital,wght@1,400&display=swap');
+
+  :root {
+    --bg: #eef1f4;
+    --surface: #ffffff;
+    --surface-2: #e7ecf1;
+    --ink: #17212e;
+    --ink-muted: #51607a;
+    --ink-faint: #7c8aa0;
+    --line: #c7d0da;
+    --line-strong: #a9b6c4;
+    --accent: #b8621c;
+    --accent-soft: #f0ddc9;
+    --accent-2: #157b78;
+    --accent-2-soft: #d7ebe9;
+    --success: #2e7d4f;
+    --success-soft: #dcefe1;
+    --warning: #b8621c;
+    --warning-soft: #f5e5d2;
+    --critical: #a63636;
+    --critical-soft: #f5dcdc;
+    --shadow: 0 1px 2px rgba(23,33,46,0.06), 0 8px 24px -12px rgba(23,33,46,0.18);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0e151f;
+      --surface: #161f2b;
+      --surface-2: #1c2735;
+      --ink: #dde6f0;
+      --ink-muted: #93a3ba;
+      --ink-faint: #6c7c93;
+      --line: #2b3a4b;
+      --line-strong: #3d4f63;
+      --accent: #e2924f;
+      --accent-soft: #3a2c1e;
+      --accent-2: #57c2bd;
+      --accent-2-soft: #17302e;
+      --success: #63bf85;
+      --success-soft: #17301f;
+      --warning: #e2924f;
+      --warning-soft: #3a2c1e;
+      --critical: #e17272;
+      --critical-soft: #3a1f1f;
+      --shadow: 0 1px 2px rgba(0,0,0,0.3), 0 8px 24px -12px rgba(0,0,0,0.5);
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0e151f;
+    --surface: #161f2b;
+    --surface-2: #1c2735;
+    --ink: #dde6f0;
+    --ink-muted: #93a3ba;
+    --ink-faint: #6c7c93;
+    --line: #2b3a4b;
+    --line-strong: #3d4f63;
+    --accent: #e2924f;
+    --accent-soft: #3a2c1e;
+    --accent-2: #57c2bd;
+    --accent-2-soft: #17302e;
+    --success: #63bf85;
+    --success-soft: #17301f;
+    --warning: #e2924f;
+    --warning-soft: #3a2c1e;
+    --critical: #e17272;
+    --critical-soft: #3a1f1f;
+    --shadow: 0 1px 2px rgba(0,0,0,0.3), 0 8px 24px -12px rgba(0,0,0,0.5);
+  }
+
+  * { box-sizing: border-box; }
+  html { color-scheme: light dark; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: 'Source Serif 4', Georgia, 'Times New Roman', serif;
+    font-size: 17px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .page {
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 3.5rem 1.75rem 6rem;
+  }
+
+  h1, h2, h3, .display {
+    font-family: 'IBM Plex Sans', system-ui, sans-serif;
+    text-wrap: balance;
+    color: var(--ink);
+  }
+
+  code, .mono, .tile-value, .tag, th, .diagram text {
+    font-family: 'IBM Plex Mono', ui-monospace, 'SF Mono', Consolas, monospace;
+  }
+
+  /* ---------- masthead ---------- */
+  .masthead {
+    border-bottom: 3px solid var(--ink);
+    padding-bottom: 1.75rem;
+    margin-bottom: 2.75rem;
+  }
+  .eyebrow {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.78rem;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--accent);
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin-bottom: 0.9rem;
+  }
+  .eyebrow .dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--success);
+    box-shadow: 0 0 0 3px var(--success-soft);
+    flex: none;
+  }
+  .masthead h1 {
+    font-size: clamp(2rem, 4.5vw, 2.85rem);
+    font-weight: 700;
+    line-height: 1.08;
+    margin: 0 0 0.75rem;
+    letter-spacing: -0.01em;
+  }
+  .masthead p {
+    font-family: 'IBM Plex Sans', sans-serif;
+    color: var(--ink-muted);
+    max-width: 62ch;
+    margin: 0;
+    font-size: 1.02rem;
+  }
+  .masthead-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.5rem;
+    margin-top: 1.25rem;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.82rem;
+    color: var(--ink-faint);
+  }
+  .masthead-meta b { color: var(--ink-muted); font-weight: 600; }
+
+  /* ---------- section scaffolding ---------- */
+  section { margin-bottom: 3.25rem; }
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    gap: 0.85rem;
+    margin-bottom: 1.15rem;
+    padding-bottom: 0.6rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .section-num {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.85rem;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border-radius: 4px;
+    padding: 0.15rem 0.5rem;
+  }
+  .section-head h2 {
+    font-size: 1.4rem;
+    font-weight: 600;
+    margin: 0;
+  }
+  .lede {
+    font-family: 'IBM Plex Sans', sans-serif;
+    color: var(--ink-muted);
+    font-size: 0.98rem;
+    max-width: 68ch;
+    margin: -0.4rem 0 1.4rem;
+  }
+
+  /* ---------- executive summary chips ---------- */
+  .summary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 0.9rem;
+  }
+  .chip-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 1rem 1.1rem;
+    box-shadow: var(--shadow);
+  }
+  .chip-card .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.7rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--success);
+    background: var(--success-soft);
+    padding: 0.2rem 0.5rem;
+    border-radius: 999px;
+    margin-bottom: 0.65rem;
+  }
+  .chip-card h3 {
+    font-size: 0.98rem;
+    font-weight: 600;
+    margin: 0 0 0.3rem;
+  }
+  .chip-card p {
+    font-family: 'IBM Plex Sans', sans-serif;
+    font-size: 0.85rem;
+    color: var(--ink-muted);
+    margin: 0;
+  }
+
+  /* ---------- diagram ---------- */
+  .diagram-wrap {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 1.5rem;
+    overflow-x: auto;
+    box-shadow: var(--shadow);
+  }
+  .diagram-wrap svg { display: block; min-width: 760px; width: 100%; height: auto; }
+  .diagram text { fill: var(--ink); }
+  .diagram .muted { fill: var(--ink-faint); }
+  .diagram .node-hw rect { fill: var(--surface-2); stroke: var(--line-strong); }
+  .diagram .node-proc rect { fill: var(--accent-soft); stroke: var(--accent); }
+  .diagram .node-out rect { fill: var(--accent-2-soft); stroke: var(--accent-2); }
+  .diagram .node-tf rect { fill: none; stroke: var(--ink-faint); stroke-dasharray: 4 3; }
+  .diagram path.flow { stroke: var(--ink-faint); fill: none; stroke-width: 1.5; }
+  .diagram path.flow-tf { stroke: var(--ink-faint); fill: none; stroke-width: 1.3; stroke-dasharray: 3 3; }
+
+  /* ---------- chronology ---------- */
+  .chrono-item {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 1.15rem 1.35rem;
+    margin-bottom: 1rem;
+    box-shadow: var(--shadow);
+  }
+  .chrono-item h3 {
+    font-size: 1.05rem;
+    font-weight: 600;
+    margin: 0 0 0.55rem;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+  .chrono-tag {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.68rem;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--success);
+    background: var(--success-soft);
+    padding: 0.15rem 0.5rem;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+  .chrono-item dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.35rem 0.9rem;
+    margin: 0;
+    font-family: 'IBM Plex Sans', sans-serif;
+    font-size: 0.92rem;
+  }
+  .chrono-item dt {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.72rem;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+    padding-top: 0.15rem;
+    white-space: nowrap;
+  }
+  .chrono-item dd { margin: 0; color: var(--ink); }
+  .chrono-item dd code { background: var(--surface-2); padding: 0.05rem 0.35rem; border-radius: 4px; font-size: 0.85em; }
+
+  /* ---------- indicators dashboard ---------- */
+  .tile-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 0.75rem;
+    margin-bottom: 1.25rem;
+  }
+  .tile {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 0.95rem 1.05rem;
+    box-shadow: var(--shadow);
+  }
+  .tile-label {
+    font-family: 'IBM Plex Sans', sans-serif;
+    font-size: 0.74rem;
+    color: var(--ink-faint);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 0.4rem;
+  }
+  .tile-value {
+    font-size: 1.55rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+    line-height: 1.1;
+  }
+  .tile-value .unit {
+    font-size: 0.85rem;
+    font-weight: 500;
+    color: var(--ink-muted);
+    margin-left: 0.15rem;
+  }
+  .tile-sub {
+    font-family: 'IBM Plex Sans', sans-serif;
+    font-size: 0.78rem;
+    color: var(--ink-muted);
+    margin-top: 0.3rem;
+  }
+  .tile.accent-2 .tile-value { color: var(--accent-2); }
+  .tile.warn .tile-value { color: var(--warning); }
+
+  .subhead {
+    font-family: 'IBM Plex Sans', sans-serif;
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ink-faint);
+    margin: 1.6rem 0 0.6rem;
+  }
+
+  /* CPU comparison bars */
+  .bar-compare { display: flex; flex-direction: column; gap: 0.85rem; }
+  .bar-row { display: grid; grid-template-columns: 130px 1fr; align-items: center; gap: 0.9rem; }
+  .bar-row .proc-name { font-family: 'IBM Plex Mono', monospace; font-size: 0.82rem; color: var(--ink-muted); }
+  .bar-track { position: relative; height: 1.6rem; background: var(--surface-2); border-radius: 6px; overflow: hidden; }
+  .bar-fill { height: 100%; display: flex; align-items: center; padding: 0 0.55rem; font-family: 'IBM Plex Mono', monospace; font-size: 0.76rem; color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .bar-fill.before { background: var(--warning); }
+  .bar-fill.after { background: var(--accent-2); }
+
+  /* map preview */
+  .map-preview {
+    display: grid;
+    grid-template-columns: 1fr 1.15fr;
+    gap: 1.5rem;
+    align-items: center;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 1.4rem;
+    box-shadow: var(--shadow);
+  }
+  .map-preview img {
+    width: 100%;
+    border-radius: 6px;
+    border: 1px solid var(--line-strong);
+    background: #ccc;
+  }
+  .map-preview .cap-label {
+    font-family: 'IBM Plex Sans', sans-serif;
+    font-size: 0.88rem;
+    color: var(--ink-muted);
+  }
+  .map-preview .cap-label strong { color: var(--ink); }
+  @media (max-width: 640px) { .map-preview { grid-template-columns: 1fr; } }
+
+  /* ---------- reference table ---------- */
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); }
+  table { width: 100%; border-collapse: collapse; font-family: 'IBM Plex Sans', sans-serif; font-size: 0.88rem; }
+  th, td { text-align: left; padding: 0.65rem 0.9rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: var(--surface-2); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-faint); font-weight: 600; }
+  tr:last-child td { border-bottom: none; }
+  td code { background: var(--surface-2); padding: 0.05rem 0.35rem; border-radius: 4px; font-size: 0.85em; }
+
+  /* ---------- pending list ---------- */
+  .pending-list { display: flex; flex-direction: column; gap: 0.6rem; }
+  .pending-item {
+    display: flex;
+    gap: 0.75rem;
+    align-items: flex-start;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 0.75rem 1rem;
+    font-family: 'IBM Plex Sans', sans-serif;
+    font-size: 0.92rem;
+  }
+  .pending-item .box {
+    width: 16px; height: 16px; border-radius: 4px;
+    border: 2px solid var(--accent);
+    margin-top: 0.2rem;
+    flex: none;
+  }
+
+  footer {
+    margin-top: 3rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--line);
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 0.76rem;
+    color: var(--ink-faint);
+  }
+</style>
+
+<div class="page">
+
+  <div class="masthead">
+    <div class="eyebrow"><span class="dot"></span> Capacitación técnica &middot; pipeline en operación</div>
+    <h1>LIDAR + SLAM Toolbox, de bloqueado a mapeando</h1>
+    <p>Bitácora de la sesión del 19 de agosto de 2026: identificación de hardware mal asumido, migración de driver, dos bugs de SLAM que congelaban y ralentizaban el mapa, y el pipeline completo guardando mapas al final.</p>
+    <div class="masthead-meta">
+      <span><b>Equipo:</b> Jetson Orin Nano Super, Ubuntu 24.04</span>
+      <span><b>Stack:</b> ROS 2 Jazzy + slam_toolbox 2.8.5</span>
+      <span><b>Sensor real:</b> YDLIDAR X2 / X2L</span>
+    </div>
+  </div>
+
+  <section>
+    <div class="section-head"><span class="section-num">00</span><h2>Resumen ejecutivo</h2></div>
+    <div class="summary-grid">
+      <div class="chip-card">
+        <div class="status">Resuelto</div>
+        <h3>Hardware identificado</h3>
+        <p>El sensor no era el RPLIDAR asumido — es un YDLIDAR X2/X2L, confirmado analizando bytes crudos del puerto serie.</p>
+      </div>
+      <div class="chip-card">
+        <div class="status">Resuelto</div>
+        <h3>Driver migrado</h3>
+        <p>De <code>rplidar_ros</code> a <code>ydlidar_ros2_driver</code> (rama <code>humble</code>, compatible con Jazzy).</p>
+      </div>
+      <div class="chip-card">
+        <div class="status">Resuelto</div>
+        <h3>Mapa dejó de congelarse</h3>
+        <p>Los umbrales de viaje dependían de una odometría que nunca se movía. Ajustados para depender del scan matching.</p>
+      </div>
+      <div class="chip-card">
+        <div class="status">Resuelto</div>
+        <h3>CPU de SLAM: 44% → 15%</h3>
+        <p>Ventana de búsqueda del scan matcher reducida sin perder margen de tolerancia útil.</p>
+      </div>
+      <div class="chip-card">
+        <div class="status">Resuelto</div>
+        <h3>Mapa guardado en disco</h3>
+        <p><code>.pgm</code> + <code>.yaml</code> válidos, 439×408 px a 0.05 m/px (~22 × 20 m).</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head"><span class="section-num">01</span><h2>Arquitectura del pipeline</h2></div>
+    <p class="lede">Un sensor, un driver, dos consumidores de <code>/scan</code>, y dos transformadas fijas (placeholder) que hoy no hay odometría real que reemplace.</p>
+    <div class="diagram-wrap">
+      <svg class="diagram" viewBox="0 0 760 330" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="var(--ink-faint)"></path>
+          </marker>
+        </defs>
+
+        <!-- hardware -->
+        <g class="node-hw">
+          <rect x="20" y="30" width="170" height="54" rx="8"></rect>
+          <text x="105" y="53" font-size="12.5" font-weight="600" text-anchor="middle">YDLIDAR X2/X2L</text>
+          <text x="105" y="70" font-size="10.5" text-anchor="middle" class="muted">/dev/ttyUSB0 · 115200 baud</text>
+        </g>
+
+        <!-- driver -->
+        <g class="node-proc">
+          <rect x="250" y="30" width="210" height="54" rx="8"></rect>
+          <text x="355" y="53" font-size="12.5" font-weight="600" text-anchor="middle">ydlidar_ros2_driver_node</text>
+          <text x="355" y="70" font-size="10.5" text-anchor="middle" class="muted">rama humble · SensorDataQoS</text>
+        </g>
+        <path class="flow" d="M190,57 L250,57" marker-end="url(#arrow)"></path>
+
+        <!-- scan topic -->
+        <text x="470" y="53" font-size="11.5" class="mono">/scan</text>
+        <path class="flow" d="M460,57 L560,57" marker-end="url(#arrow)"></path>
+        <!-- point cloud topic -->
+        <text x="470" y="100" font-size="11.5" class="mono">/point_cloud</text>
+        <path class="flow" d="M355,84 L355,220 L560,220" marker-end="url(#arrow)"></path>
+
+        <!-- slam_toolbox -->
+        <g class="node-proc">
+          <rect x="560" y="30" width="180" height="54" rx="8"></rect>
+          <text x="650" y="53" font-size="12.5" font-weight="600" text-anchor="middle">slam_toolbox</text>
+          <text x="650" y="70" font-size="10.5" text-anchor="middle" class="muted">Ceres Solver · CPU</text>
+        </g>
+
+        <!-- map topic -->
+        <text x="600" y="112" font-size="11.5" class="mono">/map</text>
+        <path class="flow" d="M650,84 L650,150" marker-end="url(#arrow)"></path>
+
+        <!-- outputs -->
+        <g class="node-out">
+          <rect x="560" y="150" width="85" height="50" rx="8"></rect>
+          <text x="602" y="171" font-size="11.5" font-weight="600" text-anchor="middle">RViz2</text>
+          <text x="602" y="186" font-size="9.5" text-anchor="middle" class="muted">visualización</text>
+        </g>
+        <g class="node-out">
+          <rect x="655" y="150" width="85" height="50" rx="8"></rect>
+          <text x="697" y="168" font-size="11" font-weight="600" text-anchor="middle">map_saver</text>
+          <text x="697" y="182" font-size="9" text-anchor="middle" class="muted">.pgm / .yaml</text>
+        </g>
+
+        <!-- point cloud consumer -->
+        <g class="node-out">
+          <rect x="560" y="196" width="85" height="48" rx="8"></rect>
+          <text x="602" y="216" font-size="10.5" font-weight="600" text-anchor="middle">RViz2</text>
+          <text x="602" y="230" font-size="9" text-anchor="middle" class="muted">nube de puntos</text>
+        </g>
+        <path class="flow" d="M560,220 L560,220" marker-end="url(#arrow)"></path>
+
+        <!-- placeholder TFs -->
+        <g class="node-tf">
+          <rect x="20" y="255" width="230" height="50" rx="8"></rect>
+          <text x="135" y="276" font-size="11" font-weight="600" text-anchor="middle">odom → base_footprint</text>
+          <text x="135" y="292" font-size="9.5" text-anchor="middle" class="muted">TF fijo (0,0,0) — placeholder</text>
+        </g>
+        <g class="node-tf">
+          <rect x="270" y="255" width="230" height="50" rx="8"></rect>
+          <text x="385" y="276" font-size="11" font-weight="600" text-anchor="middle">base_footprint → laser</text>
+          <text x="385" y="292" font-size="9.5" text-anchor="middle" class="muted">TF fijo (0,0,0.1)</text>
+        </g>
+        <path class="flow-tf" d="M250,280 L560,280 L560,84" marker-end="url(#arrow)"></path>
+        <text x="415" y="245" font-size="10" class="muted" text-anchor="middle">alimentan la predicción de pose de slam_toolbox</text>
+      </svg>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head"><span class="section-num">02</span><h2>Cronología: qué se rompió y cómo se arregló</h2></div>
+    <p class="lede">Seis problemas encontrados en orden, cada uno bloqueando al siguiente paso hasta resolverse.</p>
+
+    <div class="chrono-item">
+      <h3>1. El LIDAR no respondía <span class="chrono-tag">Resuelto</span></h3>
+      <dl>
+        <dt>Síntoma</dt><dd><code>RESULT_OPERATION_TIMEOUT</code> con <code>rplidar_ros</code>, probando 115200 y 256000 baudios.</dd>
+        <dt>Diagnóstico</dt><dd>Lectura directa del puerto serie con <code>pyserial</code>: el sensor respondía con header <code>0xAA 0x55</code>, no <code>0xA5 0x5A</code> (protocolo RPLIDAR) — y ya venía en streaming continuo con paquetes de ~48-50 bytes.</dd>
+        <dt>Causa real</dt><dd>El hardware no es un RPLIDAR. Comparte el mismo chip USB-serie CP2102, pero es un <strong>YDLIDAR X2/X2L</strong> (confirmado por la etiqueta física).</dd>
+        <dt>Lección</dt><dd>El chip USB-serie no identifica la marca del sensor. Verificar protocolo o etiqueta antes de asumir el driver.</dd>
+      </dl>
+    </div>
+
+    <div class="chrono-item">
+      <h3>2. Migración de driver <span class="chrono-tag">Resuelto</span></h3>
+      <dl>
+        <dt>Acción</dt><dd>Clonado <code>ydlidar_ros2_driver</code>, creado <code>install_ydlidar_sdk.sh</code> para compilar <code>YDLidar-SDK</code>.</dd>
+        <dt>Bug 1</dt><dd>El script creaba <code>build/</code> como <code>root</code> (por <code>sudo</code>) pero compilaba como usuario normal ahí dentro — permiso denegado. Corregido con <code>sudo -u "$SUDO_USER" mkdir</code> + <code>chown -R</code>.</dd>
+        <dt>Bug 2</dt><dd>La rama <code>master</code> usa <code>declare_parameter("nombre")</code> de 1 argumento — API de rclcpp eliminada en Jazzy. Se cambió a la rama <code>humble</code>, compatible.</dd>
+      </dl>
+    </div>
+
+    <div class="chrono-item">
+      <h3>3. El mapa se congelaba tras un tramo inicial <span class="chrono-tag">Resuelto</span></h3>
+      <dl>
+        <dt>Causa</dt><dd><code>minimum_travel_distance/heading: 0.5</code> exigían desplazamiento según <em>odometría</em> — pero <code>odom→base_footprint</code> es un TF fijo en cero. slam_toolbox nunca detectaba movimiento, sin importar cuánto se moviera el LIDAR a mano.</dd>
+        <dt>Fix</dt><dd>Umbrales a <code>0.0</code> (procesa cada escaneo, depende 100% del scan matching) + <code>correlation_search_space_dimension</code> de 0.5 a 1.0 para compensar la falta de predicción.</dd>
+      </dl>
+    </div>
+
+    <div class="chrono-item">
+      <h3>4. Rendimiento lento — ¿se puede acelerar con CUDA? <span class="chrono-tag">Resuelto</span></h3>
+      <dl>
+        <dt>Causa 1</dt><dd>El fix anterior disparó la grilla de búsqueda del scan matcher a 10.000 celdas evaluadas por escaneo.</dd>
+        <dt>Causa 2</dt><dd>Jetson en modo de energía <code>25W</code> (no <code>MAXN_SUPER</code>), sin <code>jetson_clocks</code> — CPU a 1344/1728 MHz.</dd>
+        <dt>Sobre CUDA</dt><dd><strong>No aplica.</strong> slam_toolbox es 100% CPU (Ceres Solver + scan matcher tipo Karto) — no existe ningún camino de código GPU en el paquete.</dd>
+        <dt>Fix</dt><dd>Grilla reducida a 1.600 celdas (dimension 0.8, resolution 0.02) + <code>minimum_time_interval</code> a 0.75. CPU de <code>slam_toolbox</code>: 44.3% → ~15%.</dd>
+      </dl>
+    </div>
+
+    <div class="chrono-item">
+      <h3>5. Errores al agregar displays en RViz2 <span class="chrono-tag">Resuelto</span></h3>
+      <dl>
+        <dt>Error A</dt><dd>"Incompatible QoS" — el driver publica con <code>Best Effort</code>, RViz2 pedía <code>Reliable</code> por defecto. Fix: Topic → Reliability Policy → <code>Best Effort</code>.</dd>
+        <dt>Error B</dt><dd>"Error subscribing: Empty topic name" — el campo Topic del display quedó vacío. Fix: seleccionar <code>/point_cloud</code> del desplegable.</dd>
+      </dl>
+    </div>
+
+    <div class="chrono-item">
+      <h3>6. Guardado de mapa <span class="chrono-tag">Resuelto</span></h3>
+      <dl>
+        <dt>Resultado</dt><dd><code>map_saver_cli</code> generó <code>.pgm</code> + <code>.yaml</code> válidos. El mapa muestra ruido radial esperado: sin odometría real, movimientos rápidos del sensor generan desalineaciones puntuales.</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head"><span class="section-num">03</span><h2>Indicadores medidos</h2></div>
+
+    <div class="subhead">LIDAR — YDLIDAR X2/X2L</div>
+    <div class="tile-grid">
+      <div class="tile"><div class="tile-label">Frecuencia de escaneo</div><div class="tile-value">11.7<span class="unit">Hz</span></div><div class="tile-sub">std dev 0.0006 s</div></div>
+      <div class="tile"><div class="tile-label">Ancho de banda</div><div class="tile-value">26.7<span class="unit">KB/s</span></div><div class="tile-sub">msg ~2.22 KB</div></div>
+      <div class="tile"><div class="tile-label">Puntos por escaneo</div><div class="tile-value">270</div><div class="tile-sub">fixed_size configurado</div></div>
+      <div class="tile accent-2"><div class="tile-label">Puntos válidos</div><div class="tile-value">57.5<span class="unit">%</span></div><div class="tile-sub">155.4 / 270 en promedio</div></div>
+      <div class="tile"><div class="tile-label">Distancia media</div><div class="tile-value">1.29<span class="unit">m</span></div><div class="tile-sub">rango útil 0.1–12 m</div></div>
+    </div>
+
+    <div class="subhead">CPU — antes / después del ajuste de scan matching</div>
+    <div class="bar-compare">
+      <div class="bar-row">
+        <span class="proc-name">slam_toolbox</span>
+        <div class="bar-track">
+          <div class="bar-fill before" style="width: 44.3%">antes 44.3%</div>
+        </div>
+      </div>
+      <div class="bar-row">
+        <span class="proc-name"></span>
+        <div class="bar-track">
+          <div class="bar-fill after" style="width: 15%">después ~15%</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="subhead" style="margin-top:1.4rem;">Sistema — Jetson Orin Nano Super</div>
+    <div class="tile-grid">
+      <div class="tile warn"><div class="tile-label">Modo de energía</div><div class="tile-value">25W</div><div class="tile-sub">MAXN_SUPER disponible, sin aplicar</div></div>
+      <div class="tile"><div class="tile-label">CPU actual / máx</div><div class="tile-value">~1300<span class="unit">/ 1728 MHz</span></div><div class="tile-sub">jetson_clocks no aplicado</div></div>
+      <div class="tile"><div class="tile-label">Temperatura</div><div class="tile-value">48.8<span class="unit">°C</span></div><div class="tile-sub">zona térmica cpu</div></div>
+    </div>
+
+    <div class="subhead" style="margin-top:1.4rem;">Mapa generado</div>
+    <div class="map-preview">
+      <img src="data:image/png;base64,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" alt="Mapa OccupancyGrid guardado, mostrando una estructura central y artefactos radiales de ruido">
+      <div>
+        <p class="cap-label"><strong>439 × 408 px</strong> a 0.05 m/px (~21.9 × 20.4 m de área cubierta).</p>
+        <p class="cap-label">Corrección <code>map→odom</code> observada: -0.12 m, -0.14 m, -57.4° — el scan matching compensando la ausencia de odometría real.</p>
+        <p class="cap-label">Las líneas radiales son ruido esperado: sin predicción de movimiento, giros o desplazamientos rápidos del sensor generan desalineaciones puntuales entre escaneos.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head"><span class="section-num">04</span><h2>Guía rápida de troubleshooting</h2></div>
+    <p class="lede">Tabla de referencia para la próxima vez que algo de esto falle.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Síntoma</th><th>Causa probable</th><th>Fix</th></tr></thead>
+        <tbody>
+          <tr><td><code>RESULT_OPERATION_TIMEOUT</code> en RPLIDAR</td><td>El hardware no es RPLIDAR</td><td>Revisar bytes crudos del puerto o la etiqueta física</td></tr>
+          <tr><td><code>find_package(ydlidar_sdk)</code> falla</td><td>SDK no instalada en el sistema</td><td>Correr <code>install_ydlidar_sdk.sh</code> con sudo</td></tr>
+          <tr><td><code>declare_parameter</code> no compila</td><td>Rama del repo incompatible con la versión de ROS 2</td><td><code>git ls-remote --heads</code> para buscar rama compatible</td></tr>
+          <tr><td>Mapa se congela tras un tramo</td><td>Umbrales de viaje atados a odometría fija</td><td>Bajar <code>minimum_travel_distance/heading</code> a 0</td></tr>
+          <tr><td>SLAM muy lento / alta CPU</td><td>Grilla de scan matching muy grande, o Jetson en modo bajo</td><td>Reducir <code>correlation_search_space_*</code>; <code>nvpmodel</code> + <code>jetson_clocks</code></td></tr>
+          <tr><td>Display de RViz vacío sin error claro</td><td>QoS incompatible (Reliable vs Best Effort)</td><td>Topic → Reliability Policy → Best Effort</td></tr>
+          <tr><td>"Error subscribing: Empty topic name"</td><td>Campo Topic sin seleccionar</td><td>Elegir el tópico del desplegable</td></tr>
+          <tr><td><code>/dev/ttyUSB0</code> sigue ocupado tras matar el launch</td><td><code>timeout</code>/<code>&amp;</code> no matan el árbol de procesos hijos</td><td>Matar cada PID individualmente</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head"><span class="section-num">05</span><h2>Pendientes</h2></div>
+    <div class="pending-list">
+      <div class="pending-item"><span class="box"></span> Confirmar en una prueba larga que el mapa ya no se congela con los parámetros nuevos.</div>
+      <div class="pending-item"><span class="box"></span> Correr <code>enable_max_performance.sh</code> si se quiere exprimir más rendimiento de la Jetson.</div>
+      <div class="pending-item"><span class="box"></span> Cuando haya un robot móvil real: reemplazar el TF placeholder por odometría real de encoders y volver a subir los umbrales de viaje.</div>
+      <div class="pending-item"><span class="box"></span> Evaluar fijar el QoS override en <code>slam_view.rviz</code> para no repetir el ajuste manual cada vez.</div>
+    </div>
+  </section>
+
+  <footer>
+    ~/Documents/ROS/ · slam_toolbox_bringup · sesión 2026-08-19
+  </footer>
+
+</div>

@@ -1,0 +1,41 @@
+#!/bin/bash
+cat <<'T'
+ROBOT DELIVERY · comandos
+ PRINCIPAL
+  delivery              abre todo: servicio de motores (ESP32) y el panel; dice la dirección del panel
+  panel_url             la consola del robot en el navegador: http://IP-del-robot:6080 (con clave;
+                        Cockpit, Mapas, Salud, Calibrar). panel_url clave = cambiarla
+  calibration           revisa que todo esté bien (energía, red, servicios, ESP32, firma, IMU, Hall, sensores)
+  stop_now              ¡frena los motores ya!
+  prueba_enlace [seg]   mide la respuesta de la ESP32 por WiFi (meta < 1 s); solo mide
+  abrir_panel [url|robot|reiniciar|cerrar|forzar]   el panel; con "ssh -Y robotic abrir_panel" en tu PC
+ RED (la Orin y la ESP32 van en la WiFi del lugar, WIFICUN_ADMIN; el hotspot quedó quitado)
+  status_network        ¿a qué red estoy conectado?  (connect to <red> / out connection!)
+  add_network           buscar redes, escoger una y conectarse
+  list_networks         redes guardadas (★ = activa)
+  forget_network <red>  olvidar una red guardada
+  ip_robot              IPs, SSH y URL del panel en cada red
+  hotspot_on / hotspot_off   red propia (Diver_robot): ya no se usa (la ESP32 va en la WiFi del lugar)
+  boot_network lugar|ap|wifi   al encender: solo la WiFi del lugar (lugar), siempre Diver_robot (ap)
+                        o WiFi guardada con Diver_robot de respaldo (wifi)
+ ESP32 (firmware v3: órdenes firmadas, nadie más en la red mueve el robot)
+  cd ~/Documents/ROS/esp32 && ./cargar_esp32.sh      carga por cable (ruedas en el aire)
+  cd ~/Documents/ROS/esp32 && ./cargar_esp32.sh wifi carga por WiFi (robot detenido)
+ SERVICIO
+  start_robot / stop_robot / status_robot   servicio de motores (puerto 6395, solo dentro de la Orin)
+  ~/Documents/ROS/comandos/instalar_panel_url.sh    una vez, sin sudo: consola web (:6080) + servicio de mapeo
+  help_robot            esta ayuda
+ PRUEBAS (sin el robot)
+  python3 ~/Documents/ROS/comandos/probar_panel_url.py      consola: clave, sesión, proxy, salud, visor (~5 s)
+  python3 ~/Documents/ROS/esp32/probar_puente.py            puente con la ESP32 simulada, con firma (~1 min)
+  python3 ~/Documents/ROS/esp32/probar_firma.py             la firma del firmware = la de Python (~1 s)
+  python3 ~/Documents/ROS/navegacion/probar_explorar.py     EXPLORAR de punta a punta, simulado (~3 min)
+  python3 ~/Documents/ROS/navegacion/probar_agente.py -j 4  el agente en el simulador: 12 escenarios x 3 variantes
+  python3 ~/Documents/ROS/navegacion/probar_mapeo2d.py      mapeo 2D simulado: error del mapa
+  python3 ~/Documents/ROS/comandos/probar_calibracion.py    calibración con la ESP32 simulada (~2 min)
+  python3 ~/Documents/ROS/navegacion/medir_mapeo.py [seg]   CPU y RAM de un mapeo andando; solo mide
+ PENDIENTES
+  restart_robot logs_robot autostart_on autostart_off
+  map_start map_save map_list map_use
+  setting report report_save power_test power_15w
+T

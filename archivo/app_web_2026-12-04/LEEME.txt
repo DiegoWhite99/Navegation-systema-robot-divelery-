@@ -1,0 +1,10 @@
+App web del Robot Delivery (CONDUCIR, MAPEAR, MAPAS, CALIBRAR), archivada el 2026-12-04 a pedido
+del usuario: la consola es el panel de escritorio (slam_control_panel.py), tal cual, por URL
+(comandos/panel_url.py, http://IP-del-robot:6080, con clave).
+
+- index.html: la página tal como estaba en comandos/web/index.html (sus respaldos .bak-* siguen en
+  comandos/web/).
+- La API que usaba sigue en comandos/robot_web.py (el panel, el agente y stop_now la usan para los
+  motores), ahora solo dentro de la Orin (127.0.0.1).
+- Para volver a usarla: cp archivo/app_web_2026-12-04/index.html comandos/web/index.html
+  (y WEB_ESCUCHA=0.0.0.0 en robot.conf + reiniciar robot-web para verla desde otro equipo).

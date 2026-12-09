@@ -1,0 +1,29 @@
+# Respaldos locales (algunos tienen claves viejas)
+*.bak*
+*.propuesta-*
+
+# Python
+__pycache__/
+*.pyc
+vision/.venv/
+
+# Claves del firmware (lo genera cargar_esp32.sh) y compilados
+esp32/robot_motores/red_config.h
+esp32/robot_motores/build/
+build/
+
+# ROS 2: compilados y código de terceros (ver ros2_ws/parches/TERCEROS.md)
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+ros2_ws/src/ros2_astra_camera/
+ros2_ws/src/ydlidar_ros2_driver/
+YDLidar-SDK/
+
+# Datos pesados
+vision/modelos/
+mapas/
+
+# Configuración local
+.claude/settings.local.json
+*.env

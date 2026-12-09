@@ -1,0 +1,8 @@
+#!/bin/bash
+# Apaga el hotspot; la Orin vuelve a conectarse sola a una red guardada.
+source "$(dirname "$(readlink -f "$0")")/red_lib.sh"
+hotspot_activo || { echo "El hotspot no está encendido."; exit 0; }
+echo "Apagando el hotspot (se corta esta sesión SSH si entraste por él)…"
+nmcli con down "$AP_CON" >/dev/null
+sleep 12
+"$(dirname "$(readlink -f "$0")")/status_network"

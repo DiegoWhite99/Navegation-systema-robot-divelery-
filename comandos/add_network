@@ -1,0 +1,91 @@
+#!/bin/bash
+# Busca redes WiFi, deja escoger una y conecta la Orin.
+source "$(dirname "$(readlink -f "$0")")/red_lib.sh"
+LOG="/home/robotic/.cache/robot_delivery/add_network.log"
+if ! nmcli -t -f PERMISSION,VALUE general permissions | grep -qx 'org.freedesktop.NetworkManager.network-control:yes'; then
+  echo "AVISO: falta el permiso de red para SSH; NetworkManager va a rechazar la conexión."
+  echo "  Instálalo una vez con:"
+  echo "  sudo cp $(dirname "$(readlink -f "$0")")/50-robot-delivery-red.rules /etc/polkit-1/rules.d/ && sudo systemctl restart polkit"
+  exit 1
+fi
+en_hotspot=no
+if hotspot_activo; then
+  en_hotspot=si
+  echo "La Orin tiene su hotspot encendido (así no puede buscar): uso la última búsqueda,"
+  echo "  guardada el $(date -r "$CACHE_REDES" '+%d/%m a las %H:%M' 2>/dev/null || echo '?')."
+else
+  echo "Buscando redes WiFi…"
+  guardar_escaneo yes
+fi
+[ -s "$CACHE_REDES" ] || { echo "No encontré redes."; exit 1; }
+mapfile -t redes < "$CACHE_REDES"
+i=1
+for r in "${redes[@]}"; do
+  IFS=: read -r ssid senal seg <<<"$r"
+  printf "  %2d) %-32s señal %3s%%  %s\n" "$i" "$ssid" "$senal" "${seg:-abierta}"; i=$((i+1))
+done
+echo "   0) Red oculta (escribir el nombre)"
+read -rp "Número de la red: " n
+if [ "$n" = "0" ]; then
+  read -rp "Nombre de la red: " ssid; seg="WPA"
+elif [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -ge 1 ] && [ "$n" -le "${#redes[@]}" ]; then
+  IFS=: read -r ssid _ seg <<<"${redes[$((n-1))]}"
+else
+  echo "Opción no válida."; exit 1
+fi
+clave=""
+if [ -n "$seg" ] && [ "$seg" != "--" ]; then read -rp "Clave de \"$ssid\" (se ve al escribir): " clave; fi
+
+conectar() {  # conecta, deja la red guardada con autoconexión; devuelve 0 si quedó conectada
+  # La red se prueba con un perfil nuevo y temporal. Las redes ya guardadas con ese
+  # mismo nombre solo se borran cuando la nueva conecta (una clave mala no borra nada).
+  local out tmp="$ssid (nueva)" u viejas="" sec=()
+  for u in $(nmcli -t -f UUID,TYPE con show | awk -F: '$2=="802-11-wireless"{print $1}'); do
+    [ "$(nmcli -g connection.id con show uuid "$u")" = "$AP_CON" ] && continue
+    [ "$(nmcli -g 802-11-wireless.ssid con show uuid "$u")" = "$ssid" ] && viejas="$viejas $u"
+  done
+  nmcli con delete id "$tmp" >/dev/null 2>&1
+  if [ -n "$clave" ]; then
+    case "$seg" in *WPA3*) [[ "$seg" != *WPA2* && "$seg" != *WPA1* ]] && sec=(wifi-sec.key-mgmt sae wifi-sec.psk "$clave") ;; esac
+    [ ${#sec[@]} -eq 0 ] && sec=(wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$clave")
+  fi
+  out=$(nmcli con add type wifi ifname "$IFACE_WIFI" con-name "$tmp" ssid "$ssid" connection.autoconnect no \
+        ${hidden:+802-11-wireless.hidden yes} "${sec[@]}" 2>&1) || { echo "  nmcli: $out"; return 1; }
+  out=$(nmcli -w 40 con up id "$tmp" ifname "$IFACE_WIFI" 2>&1) || case "$out" in
+    *interrupted*|*enqueued*) sleep 3; out=$(nmcli -w 40 con up id "$tmp" ifname "$IFACE_WIFI" 2>&1) ;; esac
+  if ! nmcli -t -f NAME con show --active | grep -qxF "$tmp"; then
+    echo "  nmcli: ${out##*Error: }"
+    echo "  (si la red se ve con buena señal, casi siempre es la clave incorrecta)"
+    nmcli con delete id "$tmp" >/dev/null 2>&1           # no dejar el perfil con la clave mala
+    return 1
+  fi
+  for u in $viejas; do nmcli con delete uuid "$u" >/dev/null 2>&1; done
+  nmcli con modify id "$tmp" connection.id "$ssid" connection.autoconnect yes connection.autoconnect-priority 100 2>&1 | sed 's/^/  nmcli: /'
+  return 0
+}
+[ "$n" = "0" ] && hidden=1
+
+if [ "$en_hotspot" = si ]; then
+  echo "Voy a apagar el hotspot para conectarme a \"$ssid\". Esta sesión SSH se va a cortar."
+  echo "Ahora conecta tu computador también a \"$ssid\" y entra con:  ssh robotic@robotic.local"
+  echo "Si la conexión falla, el hotspot $AP_SSID vuelve a encenderse en ~1 minuto."
+  export ssid clave hidden seg IFACE_WIFI AP_CON
+  echo "Si algo falla, el detalle queda en: $LOG"
+  setsid nohup bash -c "$(declare -f conectar); date; echo \"red: \$ssid\"; sleep 2; nmcli dev set \"\$IFACE_WIFI\" autoconnect no; nmcli con down '$AP_CON'; sleep 3;
+    nmcli dev wifi rescan ifname \"\$IFACE_WIFI\" >/dev/null 2>&1; sleep 6;
+    if conectar; then echo conectado; else echo 'falló: vuelvo al hotspot'; nmcli con up '$AP_CON'; fi;
+    nmcli dev set \"\$IFACE_WIFI\" autoconnect yes" >"$LOG" 2>&1 &
+  exit 0
+fi
+previa=$(conexion_wifi)
+echo "Conectando a \"$ssid\" (puede tardar hasta 40 s)…"
+if conectar; then
+  "$(dirname "$(readlink -f "$0")")/status_network"
+else
+  echo "No se pudo conectar a \"$ssid\" (¿clave incorrecta o señal débil?)."
+  if [ -n "$previa" ]; then
+    echo "Vuelvo a la red anterior: \"$previa\"…"
+    nmcli -w 40 con up id "$previa" >/dev/null 2>&1 && echo "  de vuelta en \"$previa\"." || echo "  no pude volver; usa add_network otra vez."
+  fi
+  exit 1
+fi

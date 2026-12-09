@@ -1,0 +1,14 @@
+[Unit]
+Description=Robot Delivery - pantalla virtual del panel (Xvfb :51, se ve por URL)
+# Opcional (Panel clásico): sin Xvfb el servicio no arranca, en vez de reintentar cada 3 s para siempre
+ConditionPathExists=/usr/bin/Xvfb
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+ExecStart=/home/robotic/Documents/ROS/comandos/panel_pantalla
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

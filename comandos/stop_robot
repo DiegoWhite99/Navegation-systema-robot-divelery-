@@ -1,0 +1,3 @@
+#!/bin/bash
+# Apaga el servicio del robot (servidor web).
+sudo systemctl stop robot-web && echo "Servicio del robot detenido."

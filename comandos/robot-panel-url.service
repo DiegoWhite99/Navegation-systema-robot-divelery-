@@ -1,0 +1,13 @@
+[Unit]
+Description=Robot Delivery - consola web (http://IP-del-robot:6080, con clave)
+After=network.target
+# Nunca se rinde: si se cae, vuelve a los 3 s (sin el tope de reinicios de systemd)
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 /home/robotic/Documents/ROS/comandos/panel_url.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,12 @@
+#!/bin/bash
+# Lista las redes WiFi guardadas (★ = la que está activa).
+source "$(dirname "$(readlink -f "$0")")/red_lib.sh"
+activa=$(conexion_wifi)
+printf "     %-30s %-14s %s\n" RED AUTOCONEXIÓN PRIORIDAD
+nmcli -t -f NAME,TYPE,AUTOCONNECT,AUTOCONNECT-PRIORITY con show | grep ':802-11-wireless:' |
+while IFS=: read -r nombre _ auto prio; do
+  [ "$nombre" = "$AP_CON" ] && continue
+  marca="  "; [ "$nombre" = "$activa" ] && marca="★ "
+  [ "$auto" = yes ] && auto="sí" || auto="no"
+  printf "  %s %-30s %-14s %s\n" "$marca" "$nombre" "$auto" "$prio"
+done

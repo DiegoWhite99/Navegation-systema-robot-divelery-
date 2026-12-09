@@ -1,0 +1,3 @@
+Cliente noVNC 1.3.0 (paquete Ubuntu novnc 1:1.3.0-2, descargado con «apt download novnc» el 2026-12-04).
+Solo core/ y vendor/, sin cambios: es JavaScript que corre en el navegador. Licencia: COPYRIGHT (MPL 2.0).
+Si se instala el paquete (sudo apt install novnc), panel_url.py usa igual esta copia primero.

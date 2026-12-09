@@ -1,0 +1,163 @@
+#!/bin/bash
+# Revisa que todo el robot esté bien (solo mira, no mueve motores ni cambia nada).
+# CALIBRATION_FORMATO=tsv: una línea por revisión "estado<TAB>grupo<TAB>nombre<TAB>detalle<TAB>consejo"
+# (estado ok|ojo|no), para la pestaña CALIBRAR de la web. ROBOT_WEB_PUERTO cambia el puerto del
+# servidor web al que pregunta (pruebas).
+DIR="$(dirname "$(readlink -f "$0")")"
+source "$DIR/red_lib.sh"
+PUERTO_WEB="${ROBOT_WEB_PUERTO:-$PUERTO_WEB}"
+bien=0; mal=0; aviso=0
+if [ "${CALIBRATION_FORMATO:-}" = tsv ]; then
+  grupo=""
+  linea() { printf "%s\t%s\t%s\t%s\t%s\n" "$1" "$grupo" "$2" "$3" "$4" | tr -d '\r'; }
+  ok()   { linea ok "$1" "$2" ""; bien=$((bien+1)); }
+  no()   { linea no "$1" "$2" "$3"; mal=$((mal+1)); }
+  ojo()  { linea ojo "$1" "$2" "$3"; aviso=$((aviso+1)); }
+  titulo() { grupo="$1"; }
+else
+ok()   { printf "  \e[32m✓\e[0m %-14s %s\n" "$1" "$2"; bien=$((bien+1)); }
+no()   { printf "  \e[31m✗\e[0m %-14s %s\n" "$1" "$2"; [ -n "$3" ] && printf "    \e[2m→ %s\e[0m\n" "$3"; mal=$((mal+1)); }
+ojo()  { printf "  \e[33m!\e[0m %-14s %s\n" "$1" "$2"; [ -n "$3" ] && printf "    \e[2m→ %s\e[0m\n" "$3"; aviso=$((aviso+1)); }
+titulo() { printf "\n\e[1m%s\e[0m\n" "$1"; }
+echo "ROBOT DELIVERY · revisión general  ($(date '+%d/%m/%Y %H:%M'))"
+fi
+
+titulo "SISTEMA"
+modo=$(nvpmodel -q 2>/dev/null | sed -n 's/NV Power Mode: //p')
+[ "$modo" = 15W ] && ok "energía" "modo 15W" || no "energía" "modo ${modo:-?}" "el robot debe ir en 15W: sudo nvpmodel -m 0"
+t=$(( $(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo 0) / 1000 ))
+if   [ "$t" -ge 85 ]; then no "temperatura" "$t °C" "demasiado caliente: revisa el ventilador"
+elif [ "$t" -ge 70 ]; then ojo "temperatura" "$t °C (alta)"
+else ok "temperatura" "$t °C"; fi
+disp=$(df -BG --output=avail / | tail -1 | tr -dc 0-9)
+[ "${disp:-0}" -ge 5 ] && ok "disco" "${disp} GB libres" || no "disco" "solo ${disp} GB libres" "borra mapas viejos o la papelera"
+ramlib=$(awk '/MemAvailable/{printf "%.1f",$2/1048576}' /proc/meminfo)
+ok "RAM" "${ramlib} GB libres"
+[ -d /opt/ros/jazzy ] && ok "ROS 2" "Jazzy instalado" || no "ROS 2" "no encuentro /opt/ros/jazzy"
+
+titulo "RED"
+c=$(conexion_wifi); ip=$(ip_de "$IFACE_WIFI")
+if [ "$ARRANQUE_RED" = lugar ] || [ -n "$ESP_RED_SSID" ]; then
+  # WiFi del lugar (sin hotspot): la Orin, la ESP32 y la consola van por la misma red
+  red="${ESP_RED_SSID:-la WiFi del lugar}"
+  if hotspot_activo; then ojo "WiFi" "el hotspot $AP_SSID está encendido: la ESP32 está en $red" "hotspot_off"
+  elif [ -n "$c" ]; then
+    s=$(ssid_de "$c")
+    if [ -z "$ESP_RED_SSID" ] || [ "$s" = "$ESP_RED_SSID" ]; then ok "WiFi" "\"$s\" · IP $ip"
+    else ojo "WiFi" "conectada a \"$s\", pero la ESP32 va en \"$ESP_RED_SSID\"" "une la Orin a $ESP_RED_SSID"; fi
+  elif radio_wifi_apagada; then no "WiFi" "la WiFi de la Orin está apagada (interruptor del escritorio o nmcli)" "nmcli radio wifi on"
+  else no "WiFi" "sin red: sin ESP32 ni panel por WiFi" "revisa que $red esté al alcance"; fi
+  [ "$ARRANQUE_RED" = lugar ] && ok "al encender" "se une a la WiFi del lugar (sin hotspot)" \
+    || ojo "al encender" "ARRANQUE_RED=${ARRANQUE_RED:-ap}: puede encender el hotspot y dejar a la ESP32 sin red" "boot_network lugar"
+else
+  if hotspot_activo; then ok "hotspot" "$AP_SSID encendido · IP $ip"
+  elif [ -n "$c" ]; then ojo "hotspot" "apagado: conectado a \"$(ssid_de "$c")\" ($ip)" "para usar el robot solo: hotspot_on"
+  elif radio_wifi_apagada; then no "hotspot" "la WiFi de la Orin está apagada (interruptor del escritorio o nmcli)" "hotspot_on la enciende junto con $AP_SSID"
+  else no "hotspot" "sin red" "enciéndelo con: hotspot_on"; fi
+  [ "${ARRANQUE_RED:-ap}" = ap ] && ok "al encender" "arranca con $AP_SSID" || ojo "al encender" "arranca buscando WiFi guardada" "boot_network ap"
+fi
+ps=$(iw dev "$IFACE_WIFI" get power_save 2>/dev/null | awk '{print $3}')
+[ "$ps" = off ] && ok "ahorro WiFi" "apagado" || ojo "ahorro WiFi" "${ps:-?} (puede causar cortes)"
+
+titulo "SERVICIOS"
+if systemctl is-active --quiet robot-web; then
+  if curl -s -m 3 -o /dev/null "http://127.0.0.1:$PUERTO_WEB/"; then
+    if ss -ltnH "sport = :$PUERTO_WEB" 2>/dev/null | awk '{print $4}' | grep -qE '^(0\.0\.0\.0|\*|\[::\]):'; then
+      ojo "motores (API)" "abierta a la red: cualquiera en la WiFi podría mandar órdenes al puerto $PUERTO_WEB" \
+        "es el robot-web de antes: sudo systemctl restart robot-web (queda solo dentro de la Orin)"
+    else ok "motores (API)" "encendida, solo dentro de la Orin (puerto $PUERTO_WEB)"; fi
+  else no "motores (API)" "encendida pero no responde" "sudo systemctl restart robot-web"; fi
+else no "motores (API)" "apagada" "delivery  (o start_robot)"; fi
+# Consola web (con clave)
+# (desde robot-web, que es un servicio del sistema, «systemctl --user» no ve los servicios de usuario:
+#  por eso también vale que la consola conteste en su puerto)
+consola_viva() {
+  systemctl --user is-active --quiet robot-panel-url 2>/dev/null && return 0
+  [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PANEL_URL_PUERTO:-6080}/consola/icono.svg")" = 200 ]
+}
+if consola_viva; then
+  source <(sed -n '/^url_panel()/,/^}/p' "$DIR/abrir_panel")
+  ok "consola" "$(url_panel)  (con clave; se cambia en Ajustes o con: panel_url clave)"
+else ojo "consola" "sin instalar" "una vez, sin sudo: $DIR/instalar_panel_url.sh"; fi
+# Al prender: con «linger» los servicios de usuario (consola y mapeo) arrancan solos, sin esperar
+# a que el escritorio abra la sesión
+if [ "$(loginctl show-user robotic -p Linger --value 2>/dev/null)" = yes ]; then
+  ok "al prender" "la consola arranca sola, sin esperar el escritorio"
+else ojo "al prender" "la consola espera a que el escritorio abra la sesión" "una vez: sudo loginctl enable-linger robotic"; fi
+pid_panel=$(pgrep -u "$(id -u)" -f "^(/usr/bin/)?python3 /home/robotic/Documents/ROS/slam_control_panel.py\$" | head -1)
+if [ -z "$pid_panel" ]; then ok "panel" "cerrado (se abre con: ssh -Y robotic abrir_panel)"
+else
+  d=$(tr '\0' '\n' < "/proc/$pid_panel/environ" 2>/dev/null | sed -n 's/^DISPLAY=//p')
+  case "$d" in
+    :51) ok "panel" "abierto en la pantalla del navegador" ;;
+    :*)  ok "panel" "abierto en la pantalla del robot ($d)" ;;
+    *)   ok "panel" "abierto en un PC por ssh -Y ($d)" ;;
+  esac
+fi
+systemctl is-active --quiet cosmos-vision && ok "cosmos" "encendido (2.7 GB de RAM)" || ok "cosmos" "apagado: se enciende solo en ASISTENTE"
+
+titulo "MOTORES (ESP32-S3 por WiFi)"
+m=$(curl -s -m 3 "http://localhost:$PUERTO_WEB/api/motores")
+if [ -z "$m" ]; then
+  no "ESP32" "no puedo preguntar (servidor web apagado)"
+else
+  eval "$(echo "$m" | python3 -c '
+import json,sys,shlex
+d=json.load(sys.stdin); t=d.get("telemetria") or {}; e=d.get("enlace") or {}
+v={"CON":d.get("conectada"),"PUERTO":d.get("puerto") or "","ERR":d.get("error") or "",
+   "IMU":t.get("imuOk"),"HI":t.get("okIzq"),"HD":t.get("okDer"),"RI":t.get("rawIzq",""),"RD":t.get("rawDer",""),
+   "MODO":t.get("modo",""),"ENL":e.get("estado",""),"P50":e.get("p50_ms"),"P95":e.get("p95_ms"),
+   "MAX":e.get("max_ms"),"PERD":e.get("perdida_pct"),"RESP":e.get("respuestas",0),"VENT":e.get("ventana_s",""),
+   "RSSI":e.get("rssi_dbm"),"CANAL":e.get("canal"),"FW":e.get("firmware",""),"RECON":e.get("reconexiones"),
+   "WDOG":e.get("paradas_watchdog"),"VLENTO":(e.get("limites") or {}).get("vel_max_lento",30),
+   "FIRMA":e.get("firma"),"MALAS":t.get("malas")}
+for k,x in v.items():
+    print(k + "=" + shlex.quote("" if x is None else str(x)))')"
+  if [ "$CON" = True ]; then
+    ok "ESP32" "conectada en $PUERTO · firmware ${FW:-?}"
+    med="mediana ${P50:-?} ms · p95 ${P95:-?} ms · máx ${MAX:-?} ms · pérdida ${PERD:-?} % ($RESP respuestas en ${VENT} s)"
+    case "$ENL" in
+      ok)    ok "enlace" "$med" ;;
+      lento) ojo "enlace" "LENTO: $med" "la velocidad queda limitada al ${VLENTO} %. Mide con: prueba_enlace 30" ;;
+      caido) no "enlace" "caído: la ESP32 no responde a tiempo" "las órdenes de movimiento se rechazan hasta que vuelva" ;;
+      *)     ojo "enlace" "sin medición" "el servidor web es de antes: sudo systemctl restart robot-web" ;;
+    esac
+    if [ -n "$RSSI" ]; then
+      if   [ "$RSSI" -ge -65 ]; then ok "señal WiFi" "$RSSI dBm · canal $CANAL"
+      elif [ "$RSSI" -ge -75 ]; then ojo "señal WiFi" "$RSSI dBm · canal $CANAL (justa)" "aleja la antena de la ESP32 de los motores y del metal"
+      else no "señal WiFi" "$RSSI dBm · canal $CANAL (débil)" "la ESP32 está lejos o tapada: acércala o usa un router dedicado"; fi
+    elif [ "$FW" = v1 ]; then
+      ojo "firmware" "v1: no informa la señal ni mide cada orden" "carga el v2 una vez por cable, con las ruedas en el aire: cd ~/Documents/ROS/esp32 && ./cargar_esp32.sh"
+    fi
+    if [ "$FIRMA" = True ]; then ok "órdenes" "firmadas (en la red compartida nadie más mueve el robot)"
+    else ojo "órdenes" "SIN firma: en una red compartida cualquiera podría mover el robot" \
+      "carga el firmware v3 (cd ~/Documents/ROS/esp32 && ./cargar_esp32.sh) y reinicia robot-web"; fi
+    [ -n "$MALAS" ] && [ "$MALAS" != 0 ] && ojo "rechazadas" "la ESP32 rechazó $MALAS órdenes sin firma válida desde que encendió" \
+      "si sigue subiendo con el robot quieto, alguien en la red le está mandando órdenes"
+    [ -n "$RECON" ] && [ "$RECON" != 0 ] && ojo "reconexiones" "la ESP32 perdió la WiFi $RECON veces desde que encendió"
+    [ -n "$WDOG" ] && [ "$WDOG" != 0 ] && ojo "frenó sola" "$WDOG veces desde que encendió (no le llegaron órdenes en 0.5 s)"
+    [ "$MODO" = STOP ] && ok "estado" "detenido" || ojo "estado" "moviéndose ($MODO)"
+    [ "$IMU" = True ] && ok "IMU MPU6050" "responde" || no "IMU MPU6050" "no responde" "revisa SDA→IO1, SCL→IO2, 3V3 y GND"
+    [ "$HI" = True ] && ok "Hall izq." "señal válida ($RI)" || no "Hall izq." "señal inválida ($RI)" "revisa cables IO8/IO9/IO10 y que el driver tenga corriente"
+    [ "$HD" = True ] && ok "Hall der." "señal válida ($RD)" || no "Hall der." "señal inválida ($RD)" "revisa cables IO11/IO12/IO13 y que el driver tenga corriente"
+  else
+    no "ESP32" "${ERR:-sin conexión}" "revisa que la ESP32 tenga batería y que esté en la red ${ESP_RED_SSID:-$AP_SSID} (al encender tarda unos segundos en unirse)"
+  fi
+fi
+
+titulo "SENSORES"
+lsusb | grep -qi "2bc5:" && ok "cámara" "Orbbec conectada" || no "cámara" "Orbbec no detectada" "conéctala a un puerto USB 3 (azul)"
+# El LIDAR se reconoce por su adaptador USB (chip CP2102), nunca por /dev/ttyUSB0: el cable de la
+# ESP32 (chip CH341) también aparece como /dev/ttyUSB*.
+lidar=$(ls /dev/serial/by-id/ 2>/dev/null | grep -iE "silicon_labs|cp210" | head -1)
+if [ -n "$lidar" ]; then ok "LIDAR" "conectado ($(readlink -f "/dev/serial/by-id/$lidar"))"
+elif ls /dev/serial/by-id/ 2>/dev/null | grep -qi "1a86"; then
+  ojo "LIDAR" "no conectado (el /dev/ttyUSB* de ahora es el cable de la ESP32, no el LIDAR)" "para mapear en 2D conecta el LIDAR"
+else ojo "LIDAR" "no conectado" "para mapear en 2D conecta el LIDAR"; fi
+
+if [ "${CALIBRATION_FORMATO:-}" != tsv ]; then
+  printf "\n\e[1mResultado:\e[0m %d bien · %d avisos · %d problemas\n" "$bien" "$aviso" "$mal"
+  [ "$mal" -eq 0 ] && echo "Todo listo para trabajar." || echo "Corrige los ✗ antes de mover el robot."
+  echo "Para medir el enlace con la ESP32 (meta: respuesta en menos de 1 s): prueba_enlace 30"
+fi
+exit $(( mal > 0 ))

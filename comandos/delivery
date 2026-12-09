@@ -1,0 +1,60 @@
+#!/bin/bash
+# Abre el Robot Delivery de una vez: servicio de motores (ESP32 por WiFi) + consola + mapeo.
+#   delivery          todo. Con la consola instalada (instalar_panel_url.sh) se usa desde el navegador:
+#                     http://IP-del-robot:6080 (con clave), y el panel Tk ya no se abre (lo reemplaza la
+#                     consola y el servicio robot-mapeo; a pedido: abrir_panel). Sin ella, el panel Tk
+#                     se abre como antes: por "ssh -Y robotic delivery" en tu PC; si no, en el robot.
+#   delivery web      solo los servicios (sin abrir el panel Tk)
+DIR="$(dirname "$(readlink -f "$0")")"
+source "$DIR/red_lib.sh"
+
+echo "ROBOT DELIVERY"
+# 1. Servicio de motores (API dentro de la Orin + puente con la ESP32)
+if ! systemctl is-active --quiet robot-web; then
+  echo "  encendiendo el servicio de motores…"
+  sudo systemctl start robot-web || { echo "  ✗ no pude encender robot-web"; exit 1; }
+  sleep 2
+fi
+echo "  ✓ servicio de motores encendido"
+
+# 2. Motores
+m=$(curl -s -m 3 "http://127.0.0.1:$PUERTO_WEB/api/motores")
+if echo "$m" | grep -q '"conectada": true'; then
+  echo "  ✓ motores: ESP32 conectada"
+else
+  err=$(echo "$m" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("error",""))' 2>/dev/null)
+  echo "  ! motores: ${err:-sin respuesta} (el panel abre igual)"
+fi
+
+# 3. Servicio de mapeo (cámara 3D / LIDAR 2D y Explorar, sin el panel Tk): servicio de usuario
+if systemctl --user is-enabled --quiet robot-mapeo 2>/dev/null; then
+  systemctl --user is-active --quiet robot-mapeo || systemctl --user start robot-mapeo
+  systemctl --user is-active --quiet robot-mapeo && echo "  ✓ servicio de mapeo encendido (cámara 3D / LIDAR 2D, Explorar)" \
+    || echo "  ! el servicio de mapeo no arrancó: journalctl --user -u robot-mapeo -n 20"
+fi
+
+# 4. La consola: en el navegador del PC o del celular (servicios de usuario)
+if systemctl --user is-enabled --quiet robot-panel-url 2>/dev/null; then
+  systemctl --user is-active --quiet robot-panel-url || systemctl --user start robot-panel-url
+  if systemctl --user is-active --quiet robot-panel-url; then
+    echo "  Consola en el navegador (con clave; se cambia en Ajustes o con: panel_url clave):"
+    for par in "$IFACE_WIFI:WiFi" "enP8p1s0:cable de red"; do
+      ip=$(ip_de "${par%%:*}")
+      [ -n "$ip" ] && printf "    %-13s http://%s:%s\n" "${par#*:}" "$ip" "${PANEL_URL_PUERTO:-6080}"
+    done
+  else
+    echo "  ! la consola no arrancó: journalctl --user -u robot-panel-url -n 20"
+  fi
+else
+  echo "  · consola sin instalar: $DIR/instalar_panel_url.sh  (una vez, sin sudo)"
+fi
+
+# 5. Panel Tk (al final: con "ssh -Y robotic delivery" se abre en el PC y se queda esperando). Con el
+#    servicio de mapeo, no: la consola hace todo y el panel abierto le quitaría el mapeo al servicio.
+echo
+if [ "$1" != web ] && systemctl --user is-enabled --quiet robot-mapeo 2>/dev/null; then
+  echo "  Panel Tk (opcional: ASISTENTE, RViz): abrir_panel  (desde tu PC: ssh -Y robotic abrir_panel)"
+  echo "  Mientras esté abierto, el mapeo lo atiende él (solo 3D)."
+  exit 0
+fi
+[ "$1" != web ] && exec "$DIR/abrir_panel"

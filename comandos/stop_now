@@ -1,0 +1,6 @@
+#!/bin/bash
+# Frena los motores de inmediato.
+source "$(dirname "$(readlink -f "$0")")/red_lib.sh"
+curl -s -m 2 -XPOST -H 'Content-Type: application/json' -d '{}' "http://localhost:$PUERTO_WEB/api/parar" | grep -q '"ok": true' \
+  && echo "STOP enviado a los motores." \
+  || echo "No pude hablar con la ESP32 (si estaba andando, su parada de seguridad la frena sola en 0.5 s)."

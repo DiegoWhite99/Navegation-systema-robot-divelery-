@@ -1,0 +1,80 @@
+# Ajustado el 2026-12-03 con el simulador (navegacion/probar_mapeo2d.py): con odometría por
+# LIDAR (icp_odometry) el error del mapa bajó de 0.50 m a 0.08 m (RMS) en 44 m de recorrido.
+# El respaldo con los valores anteriores: mapper_params_online_async.yaml.bak-2026-12-03
+slam_toolbox:
+  ros__parameters:
+
+    # Modo de funcionamiento
+    solver_plugin: solver_plugins::CeresSolver
+    ceres_linear_solver: SPARSE_NORMAL_CHOLESKY
+    ceres_preconditioner: SCHUR_JACOBI
+    ceres_trust_strategy: LEVENBERG_MARQUARDT
+    ceres_dogleg_type: TRADITIONAL_DOGLEG
+    ceres_loss_function: None
+
+    # --- AJUSTA ESTOS SEGUN TU ROBOT ---
+    odom_frame: odom
+    map_frame: map
+    base_frame: base_footprint
+    scan_topic: /scan
+    # ------------------------------------
+
+    mode: mapping   # opciones: mapping | localization
+
+    debug_logging: false
+    throttle_scans: 1
+    transform_publish_period: 0.02
+    map_update_interval: 5.0
+    resolution: 0.05
+    max_laser_range: 12.0   # rango real del YDLIDAR X2/X2L conectado
+    minimum_time_interval: 0.75   # antes 0.5: menos matches/seg, menos carga de CPU
+    transform_timeout: 0.2
+    tf_buffer_duration: 30.0
+    stack_size_to_use: 40000000
+    enable_interactive_mode: true
+
+    # Parametros de coincidencia de escaneos (scan matching)
+    use_scan_matching: true
+    use_scan_barycenter: true
+    # En 0 (no 0.5) a proposito: odom_frame es un TF fijo (placeholder, sin
+    # odometria real todavia), por lo que slam_toolbox nunca ve "viajar" segun
+    # odom sin importar cuanto se mueva el LIDAR a mano. Con el umbral en 0
+    # procesa cada scan y depende del scan matching (correlation_search_space)
+    # para localizar, no de la odometria. Si se agrega odometria real de
+    # ruedas, subir estos valores de vuelta a ~0.3-0.5.
+    minimum_travel_distance: 0.2   # con odometría por LIDAR: un nodo cada 20 cm o 0.2 rad
+    minimum_travel_heading: 0.2
+    scan_buffer_size: 10
+    scan_buffer_maximum_scan_distance: 10.0
+    link_match_minimum_response_fine: 0.2
+    link_scan_maximum_distance: 1.5
+    loop_search_maximum_distance: 2.0
+    do_loop_closing: true
+    loop_match_minimum_chain_size: 10
+    loop_match_maximum_variance_coarse: 3.0
+    loop_match_minimum_response_coarse: 0.45   # lazos más estrictos: evita cierres falsos
+    loop_match_minimum_response_fine: 0.6
+
+    # Parametros del correlador (correlation search space)
+    # dimension/resolution definen el tamaño de la grilla de busqueda del
+    # scan matcher: (dimension/resolution)^2 celdas evaluadas por match.
+    # 1.0/0.01 = 10000 celdas (muy caro en CPU). 0.8/0.02 = 1600 celdas
+    # (~6x mas barato) manteniendo +-0.4m de margen de busqueda, suficiente
+    # para movimiento a mano entre escaneos sin prediccion de odometria.
+    correlation_search_space_dimension: 0.4   # la odometría ya acierta: buscar cerca de ella
+    correlation_search_space_resolution: 0.02
+    correlation_search_space_smear_deviation: 0.1
+
+    loop_search_space_dimension: 8.0
+    loop_search_space_resolution: 0.05
+    loop_search_space_smear_deviation: 0.03
+
+    # Parametros del modelo de movimiento (odometria)
+    distance_variance_penalty: 0.3   # más peso a la odometría (antes 0.5)
+    angle_variance_penalty: 0.5   # más peso a la odometría (antes 1.0)
+    fine_search_angle_offset: 0.00349
+    coarse_search_angle_offset: 0.349
+    coarse_angle_resolution: 0.0349
+    minimum_angle_penalty: 0.5
+    minimum_distance_penalty: 0.3
+    use_response_expansion: true

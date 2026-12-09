@@ -1,0 +1,234 @@
+#!/bin/bash
+# Abre el panel del robot (la aplicación completa) donde corresponde:
+#   - Por SSH con reenvío gráfico (ssh -Y robotic delivery): se abre en TU PC.
+#     El panel corre en la Orin (cámara, RTAB-Map, mapas…) y su ventana se ve en el PC.
+#     Al cerrar el panel o la conexión SSH, vuelve solo a la pantalla del robot.
+#   - Por SSH sin -Y, autoarranque o ícono: se abre en la pantalla del robot.
+#   abrir_panel             lo abre (si ya está en otra pantalla y no está trabajando, lo pasa)
+#   abrir_panel robot       fuerza la pantalla del robot aunque haya reenvío gráfico
+#   (El modo «url», el panel en el navegador por noVNC, se quitó el 2026-12-04: lo hace la consola :6080.)
+#   abrir_panel forzar      lo pasa aunque esté mapeando (se pierde lo que esté haciendo)
+#   abrir_panel reiniciar   lo cierra y lo vuelve a abrir
+#   abrir_panel cerrar      lo cierra (y no vuelve solo)
+# Corre como unidad "robot-panel" del gestor de usuario: registro con journalctl --user -u robot-panel
+PANEL=/home/robotic/Documents/ROS/slam_control_panel.py
+YO=/home/robotic/Documents/ROS/comandos/abrir_panel
+UNIDAD=robot-panel
+MARCA_CERRADO=/dev/shm/panel_slam/cerrado_a_mano
+ESPERA_PANTALLA_S=90
+UID_ROBOT=$(id -u)
+export XDG_RUNTIME_DIR=/run/user/$UID_ROBOT
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+mkdir -p /dev/shm/panel_slam
+
+panel_pids() { pgrep -u "$UID_ROBOT" -f "^(/usr/bin/)?python3 $PANEL\$"; }
+# Pantalla virtual del panel por URL (comandos/panel_pantalla + panel_url.py)
+PANTALLA_URL=:51
+XAUTH_URL=$HOME/.cache/robot_delivery/panel_url.xauth
+pantalla_sirve() { DISPLAY=$1 XAUTHORITY=$2 timeout 5 xprop -root >/dev/null 2>&1; }
+ventana_visible() { DISPLAY=$1 XAUTHORITY=$2 timeout 5 xwininfo -root -tree 2>/dev/null | grep -q '"Robot Delivery": ("tk"'; }
+
+cerrar_panel() {
+  touch "$MARCA_CERRADO"                        # cierre a propósito: que no vuelva solo
+  systemctl --user stop "$UNIDAD" 2>/dev/null   # cierra el panel y todo lo que lanzó
+  local p; p=$(panel_pids)
+  [ -n "$p" ] && kill $p 2>/dev/null
+  for _ in $(seq 20); do [ -z "$(panel_pids)" ] && break; sleep 0.5; done
+  [ -n "$(panel_pids)" ] && kill -9 $(panel_pids) 2>/dev/null && sleep 0.5
+  rm -f "$MARCA_CERRADO"
+}
+
+# Pantalla física del robot (no la del PC)
+buscar_pantalla_robot() {
+  local d x s
+  d=$(systemctl --user show-environment 2>/dev/null | sed -n 's/^DISPLAY=//p')
+  x=$(systemctl --user show-environment 2>/dev/null | sed -n 's/^XAUTHORITY=//p')
+  [ -z "$x" ] && x=$XDG_RUNTIME_DIR/gdm/Xauthority
+  if [[ "$d" == :* ]] && pantalla_sirve "$d" "$x"; then echo "$d $x"; return 0; fi
+  for s in /tmp/.X11-unix/X*; do
+    [ -S "$s" ] || continue
+    d=":${s##*/X}"
+    for x in "$XDG_RUNTIME_DIR/gdm/Xauthority" "$HOME/.Xauthority"; do
+      [ -f "$x" ] && pantalla_sirve "$d" "$x" && { echo "$d $x"; return 0; }
+    done
+  done
+  return 1
+}
+
+pantalla_url() {
+  [ -S "/tmp/.X11-unix/X${PANTALLA_URL#:}" ] && [ -f "$XAUTH_URL" ] || return 1
+  pantalla_sirve "$PANTALLA_URL" "$XAUTH_URL" && echo "$PANTALLA_URL $XAUTH_URL"
+}
+url_panel() {   # dirección para el navegador (la de la WiFi; si no hay, la del cable)
+  local conf=$HOME/.config/robot_delivery/robot.conf p w i ip=""
+  p=$(sed -n 's/^PANEL_URL_PUERTO=//p' "$conf" 2>/dev/null | tr -d '"')
+  w=$(sed -n 's/^IFACE_WIFI=//p' "$conf" 2>/dev/null | tr -d '"')
+  for i in ${w:-wlP1p1s0} enP8p1s0; do
+    ip=$(ip -4 -o addr show dev "$i" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
+    [ -n "$ip" ] && break
+  done
+  echo "http://${ip:-IP-del-robot}:${p:-6080}"
+}
+
+# Pantalla del PC por SSH -Y / -X (DISPLAY=localhost:10.0 que pone sshd)
+pantalla_pc() {
+  [ -n "$SSH_CONNECTION" ] || return 1
+  [[ "$DISPLAY" == *:* && "$DISPLAY" != :* ]] || return 1
+  local x=${XAUTHORITY:-$HOME/.Xauthority}
+  pantalla_sirve "$DISPLAY" "$x" && echo "$DISPLAY $x"
+}
+
+# ¿La app web está mapeando con el servicio robot-mapeo (sin panel)? Entonces el panel no se abre:
+# habría dos dueños de la cámara/LIDAR y de los pedidos de la web.
+servicio_mapeando() {
+  python3 - <<'PYEOF' 2>/dev/null
+import json, sys, time
+try:
+    e = json.load(open("/dev/shm/panel_slam/estado.json"))
+except Exception:
+    sys.exit(1)
+ocupado = e.get("mapeando") or e.get("preparando") or e.get("guardando")
+sys.exit(0 if e.get("dueno") == "servicio" and time.time() - e.get("t", 0) < 3 and ocupado else 1)
+PYEOF
+}
+
+display_del_panel() { tr '\0' '\n' < "/proc/$1/environ" 2>/dev/null | sed -n 's/^DISPLAY=//p'; }
+# ¿Está haciendo algo que se perdería al moverlo? (cámara, mapeo, detector, LIDAR, unión de mapas…)
+# La voz, los visores 3D, RViz y demás ventanas NO cuentan: se cierran y no se pierde nada.
+panel_trabajando() {
+  local h
+  for h in $(pgrep -P "$1"); do
+    tr '\0' ' ' < "/proc/$h/cmdline" 2>/dev/null | grep -qE \
+      'ros2 launch|astra|rtabmap|rgbd_|detector_objetos|mapa_web|ydlidar|slam_toolbox|map_saver|rtabmap-reprocess|rtabmap-export' \
+      && return 0
+  done
+  return 1
+}
+aviso_sin_grafica() {   # entró por SSH sin -Y: el panel no puede verse en su PC
+  local pc robot
+  read -r pc _ robot _ <<<"$SSH_CONNECTION"
+  if [ "$pc" = "$robot" ] || [ "$pc" = 127.0.0.1 ]; then
+    echo "  ! Esta conexión SSH la hiciste DESDE EL MISMO ROBOT (no desde tu PC)."
+    echo "    Escribe 'exit' hasta volver a la terminal de TU PC y ahí escribe:"
+    echo "        ssh -Y -C robotic@$(hostname -I | awk '{print $1}')"
+    echo "    luego: delivery"
+    return
+  fi
+  echo "  ! El panel está corriendo DENTRO del robot: NO se ve en tu PC ($pc)."
+  echo "    Tu conexión SSH entró SIN la parte gráfica. Sal con 'exit' y entra así:"
+  echo "        ssh -Y -C robotic@$robot"
+  echo "    y vuelve a escribir: delivery"
+}
+
+MODO=$1
+case "$MODO" in
+  cerrar) cerrar_panel; echo "  ✓ panel cerrado"; exit 0 ;;
+  reiniciar) cerrar_panel ;;
+  volver)   # lo llama la unidad al cerrarse el panel del PC: regresa a la pantalla del robot
+    [ -f "$MARCA_CERRADO" ] && exit 0
+    [ -n "$(panel_pids)" ] && exit 0
+    # con el servicio de mapeo encendido la web no necesita el panel: no se reabre en el robot
+    systemctl --user is-active --quiet robot-mapeo 2>/dev/null && exit 0
+    unset SSH_CONNECTION; MODO=volver ;;     # a la pantalla del panel por URL o, si no, a la del robot
+esac
+
+# Uno a la vez: dos abrir_panel juntos (la página, el arranque, ssh) podrían dejar dos paneles
+exec 9>/dev/shm/panel_slam/abrir_panel.lock
+flock -w 60 9 || { echo "  ✗ otro abrir_panel lleva más de 1 min trabajando; reintenta"; exit 1; }
+
+if servicio_mapeando; then
+  [ "$MODO" = volver ] && exit 0
+  echo "  ! La app web está mapeando (servicio robot-mapeo): termina o guarda el mapeo en la web"
+  echo "    y vuelve a abrir el panel. Para ver qué hace: journalctl --user -u robot-mapeo -f"
+  exit 1
+fi
+
+# ¿Dónde se abre?
+if [ "$MODO" = url ]; then
+  echo "  ✗ El panel en el navegador (Panel clásico) se quitó: usa la consola  $(url_panel)"
+  echo "    o, desde un PC Linux, el panel de escritorio:  ssh -Y robotic abrir_panel"
+  exit 1
+elif [ "$MODO" != robot ] && [ "$MODO" != volver ] && destino=$(pantalla_pc); then
+  donde=pc
+elif [ "$MODO" != robot ] && destino=$(pantalla_url); then
+  donde=url
+else
+  donde=robot; destino=""
+  for i in $(seq "$ESPERA_PANTALLA_S"); do
+    destino=$(buscar_pantalla_robot) && break
+    [ "$i" = 1 ] && echo "  … esperando la pantalla del robot (hasta ${ESPERA_PANTALLA_S} s)"
+    sleep 1
+  done
+  if [ -z "$destino" ]; then
+    echo "  ✗ no hay sesión gráfica en el robot. Revisa: loginctl list-sessions · ls /tmp/.X11-unix/"
+    exit 1
+  fi
+fi
+read -r DISP XAUTH <<<"$destino"
+
+# ¿Ya está abierto?
+pid=$(panel_pids | head -1)
+if [ -n "$pid" ]; then
+  actual=$(display_del_panel "$pid")
+  if [ "$actual" = "$DISP" ]; then
+    if [ $donde = pc ]; then echo "  ✓ el panel ya estaba abierto en tu PC"
+    elif [ $donde = url ]; then echo "  ✓ el panel ya estaba abierto: se ve en el navegador, $(url_panel)"
+    elif [ -n "$SSH_CONNECTION" ] && [ "$MODO" != robot ]; then aviso_sin_grafica
+    else echo "  ✓ el panel ya estaba abierto en la pantalla del robot"; fi
+    exit 0
+  fi
+  if panel_trabajando "$pid" && [ "$MODO" != forzar ]; then
+    echo "  ! el panel está TRABAJANDO en otra pantalla ($actual): cámara/mapeo/LIDAR encendidos."
+    echo "    Termina allí (o detén el mapeo) y repite, o usa: abrir_panel forzar  (se pierde lo que esté haciendo)"
+    exit 1
+  fi
+  echo "  … pasando el panel a $(case $donde in pc) echo 'tu PC';; url) echo 'la pantalla del navegador';; *) echo 'la pantalla del robot';; esac)"
+  cerrar_panel
+fi
+
+# Lanzarlo
+systemctl --user reset-failed "$UNIDAD" 2>/dev/null
+extra=()
+[ $donde = pc ] && extra=(-p "ExecStopPost=/usr/bin/systemd-run --user --quiet --collect --on-active=3 $YO volver")
+if ! systemd-run --user --quiet --collect --unit="$UNIDAD" \
+      --working-directory="$HOME" "${extra[@]}" \
+      --setenv=DISPLAY="$DISP" --setenv=XAUTHORITY="$XAUTH" \
+      --setenv=XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
+      --setenv=DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" \
+      /usr/bin/python3 "$PANEL" 2>/dev/null; then
+  DISPLAY=$DISP XAUTHORITY=$XAUTH setsid nohup /usr/bin/python3 "$PANEL" 9>&- \
+    >>"$HOME/.cache/robot_delivery/panel.log" 2>&1 </dev/null &
+fi
+
+# Confirmar que la ventana apareció
+for _ in $(seq 40); do
+  if ventana_visible "$DISP" "$XAUTH"; then
+    if [ $donde = pc ]; then
+      flock -u 9   # se queda esperando mientras el panel esté en el PC: que no frene a los demás
+      vuelve=$(pantalla_url >/dev/null && echo "a la pantalla del navegador ($(url_panel))" || echo "a la pantalla del robot")
+      echo "  ✓ panel abierto en TU PC (aplicación completa, corriendo en la Orin)"
+      echo "    Deja esta terminal abierta. Al cerrar el panel o pulsar Ctrl+C, vuelve $vuelve."
+      # La ventana viaja por esta conexión SSH: hay que mantenerla viva mientras el panel esté abierto.
+      # Se sigue a ESTE panel (su PID): si lo pasan al navegador, esta terminal termina sin tocar el nuevo.
+      pid_pc=$(panel_pids | head -1)
+      trap '[ -n "$pid_pc" ] && kill -0 "$pid_pc" 2>/dev/null && systemctl --user stop "$UNIDAD" 2>/dev/null; echo; echo "  ✓ panel devuelto $vuelve"; exit 0' INT TERM HUP
+      while [ -n "$pid_pc" ] && kill -0 "$pid_pc" 2>/dev/null; do sleep 1; done
+      echo "  ✓ el panel ya no está en el PC: vuelve $vuelve"
+    elif [ $donde = url ]; then
+      echo "  ✓ panel abierto: se ve en el navegador, $(url_panel)"
+    else
+      if [ -n "$SSH_CONNECTION" ] && [ "$MODO" != robot ]; then
+        aviso_sin_grafica
+      else
+        echo "  ✓ panel abierto en la pantalla del robot ($DISP)"
+      fi
+    fi
+    exit 0
+  fi
+  [ -z "$(panel_pids)" ] && break
+  sleep 0.5
+done
+[ -n "$(panel_pids)" ] && { echo "  ✓ panel corriendo ($DISP), la ventana aún está cargando"; exit 0; }
+echo "  ✗ el panel se cerró al arrancar. Últimas líneas del registro:"
+journalctl --user -u "$UNIDAD" -n 15 --no-pager 2>/dev/null | sed 's/^/    /'
+exit 1

@@ -1,0 +1,20 @@
+#!/bin/bash
+# Escritorio remoto del robot: ves y manejas la pantalla REAL (la app completa) desde el PC.
+#   escritorio_remoto        cómo conectarse y si está funcionando
+#   escritorio_remoto on     enciende la pantalla compartida
+#   escritorio_remoto off    la apaga (xrdp sigue escuchando pero no muestra nada)
+# Instalación (una vez, con sudo): comandos/instalar_escritorio_remoto.sh
+source "$HOME/.config/robot_delivery/robot.conf"
+export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
+case "$1" in
+  on)  systemctl --user enable --now robot-pantalla.service; sleep 3 ;;
+  off) systemctl --user disable --now robot-pantalla.service; echo "✓ pantalla compartida apagada"; exit 0 ;;
+esac
+command -v x11vnc >/dev/null || { echo "✗ falta instalar: sudo bash ~/Documents/ROS/comandos/instalar_escritorio_remoto.sh"; exit 1; }
+ok=1
+ss -ltn | grep -q ':3389\b' && echo "✓ xrdp escuchando (3389)" || { echo "✗ xrdp apagado: sudo systemctl start xrdp"; ok=; }
+ss -ltn | grep -q '127.0.0.1:5900' && echo "✓ pantalla del robot compartida" || { echo "✗ pantalla sin compartir: escritorio_remoto on"; ok=; }
+[ -n "$ok" ] || exit 1
+echo "  En el PC: 'Conexión a Escritorio remoto' (mstsc) o Remmina (RDP)"
+for ip in $(hostname -I); do case $ip in 10.42.*|192.168.1.*|10.*) echo "    Equipo: $ip";; esac; done
+echo "    Usuario: $RDP_USUARIO   Clave: $RDP_CLAVE"

@@ -1,0 +1,19 @@
+#!/bin/bash
+# Pantalla virtual solo para el panel (Xvfb :51): ahí lo abre abrir_panel y desde ahí se ve en el
+# navegador (panel_url.py, http://IP:6080). Nadie más se conecta: tiene su propia cookie y no
+# escucha en la red. Lo corre el servicio de usuario robot-panel-pantalla (se reinicia si se cae).
+# Tamaño: el de la ventana del panel (1580x1010 en +0+32, slam_control_panel.py) más el margen de arriba.
+PANTALLA=:51
+XAUTH=$HOME/.cache/robot_delivery/panel_url.xauth
+TAM=1580x1042x24
+XVFB=/usr/bin/Xvfb
+[ -x "$XVFB" ] || { echo "Falta Xvfb: sudo apt install xvfb"; exit 1; }
+mkdir -p "$(dirname "$XAUTH")"
+rm -f "$XAUTH"; touch "$XAUTH"; chmod 600 "$XAUTH"
+xauth -q -f "$XAUTH" add "$PANTALLA" . "$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+"$XVFB" "$PANTALLA" -screen 0 "$TAM" -auth "$XAUTH" -nolisten tcp -dpi 96 -noreset &
+pid=$!
+for _ in $(seq 50); do DISPLAY=$PANTALLA XAUTHORITY=$XAUTH xprop -root >/dev/null 2>&1 && break; sleep 0.1; done
+DISPLAY=$PANTALLA XAUTHORITY=$XAUTH xsetroot -solid '#0f1216' 2>/dev/null
+echo "Pantalla del panel lista ($PANTALLA, $TAM)"
+wait $pid

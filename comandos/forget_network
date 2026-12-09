@@ -1,0 +1,10 @@
+#!/bin/bash
+# Borra una red WiFi guardada:  forget_network <nombre>
+source "$(dirname "$(readlink -f "$0")")/red_lib.sh"
+[ -n "$1" ] || { echo "Uso: forget_network <nombre de la red>   (mira los nombres con list_networks)"; exit 1; }
+[ "$1" = "$AP_CON" ] && { echo "Ese es el hotspot del robot; no se borra."; exit 1; }
+if [ "$1" = "$(conexion_wifi)" ]; then
+  read -rp "Estás conectado a \"$1\". Si la borras se corta la conexión. ¿Seguro? (s/N) " r
+  [ "$r" = s ] || exit 0
+fi
+nmcli con delete id "$1" >/dev/null 2>&1 && echo "Red \"$1\" olvidada." || { echo "No existe una red guardada llamada \"$1\"."; exit 1; }

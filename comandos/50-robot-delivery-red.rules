@@ -1,0 +1,8 @@
+// Robot Delivery: el usuario robotic puede manejar la red (WiFi/hotspot)
+// también desde SSH y desde robot-web.service, no solo en el escritorio.
+polkit.addRule(function(action, subject) {
+    if (action.id.indexOf("org.freedesktop.NetworkManager.") == 0 &&
+        subject.user == "robotic") {
+        return polkit.Result.YES;
+    }
+});

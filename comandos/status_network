@@ -1,0 +1,18 @@
+#!/bin/bash
+# Muestra a qué red está conectada la Orin.
+source "$(dirname "$(readlink -f "$0")")/red_lib.sh"
+c=$(conexion_wifi)
+if [ -z "$c" ]; then
+  echo "out connection!"
+  echo "  Usa add_network para buscar una red y conectarte."
+elif [ "$c" = "$AP_CON" ]; then
+  ip=$(ip_de "$IFACE_WIFI")
+  echo "hotspot $AP_SSID (red propia del robot, sin internet)"
+  echo "  ssh robotic@$ip  ·  panel web: http://$ip:$PUERTO_WEB"
+  echo "  Usa add_network para conectar la Orin a una red con internet."
+else
+  ip=$(ip_de "$IFACE_WIFI")
+  echo "connect to $(ssid_de "$c")"
+  echo "  IP: $ip  ·  ssh robotic@$ip  ·  panel web: http://$ip:$PUERTO_WEB"
+  ping -c1 -W2 8.8.8.8 >/dev/null 2>&1 && echo "  internet: sí" || echo "  internet: no (la red no da salida)"
+fi

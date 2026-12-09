@@ -1,0 +1,16 @@
+#!/bin/bash
+# Enciende la red propia del robot (para entrar cuando no hay WiFi).  hotspot_on -y  = sin preguntar
+source "$(dirname "$(readlink -f "$0")")/red_lib.sh"
+crear_perfil_hotspot
+encender_radio_wifi || { echo "No pude encender la WiFi de la Orin (nmcli radio wifi on)."; exit 1; }
+hotspot_activo && { echo "El hotspot ya está encendido."; "$(dirname "$(readlink -f "$0")")/status_network"; exit 0; }
+c=$(conexion_wifi)
+if [ -n "$c" ] && [ "$1" != "-y" ]; then
+  echo "La Orin está conectada a \"$(ssid_de "$c")\". Encender el hotspot la desconecta"
+  echo "(y corta esta sesión SSH si entraste por esa red)."
+  read -rp "¿Encender el hotspot? (s/N) " r; [ "$r" = s ] || exit 0
+fi
+guardar_escaneo yes   # se guarda la lista de redes para usarla luego en add_network
+nmcli con up "$AP_CON" >/dev/null && {
+  echo "Hotspot encendido:  red $AP_SSID  ·  clave $AP_CLAVE"
+  echo "  Conéctate a esa red y entra con:  ssh robotic@10.42.0.1"; }

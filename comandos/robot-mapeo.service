@@ -1,0 +1,16 @@
+[Unit]
+Description=Robot Delivery - servicio de mapeo de la app web (2D con LIDAR / 3D con cámara, sin ventana)
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 /home/robotic/Documents/ROS/comandos/robot_mapeo.py
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=3
+# Al detenerlo, primero guarda el mapa en curso (cierra detector, plano, RTAB-Map y cámara en
+# orden); solo después systemd fuerza lo que quede.
+KillMode=mixed
+TimeoutStopSec=120
+
+[Install]
+WantedBy=default.target

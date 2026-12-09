@@ -1,0 +1,452 @@
+#!/usr/bin/env python3
+"""Consola del Robot Delivery por URL, con clave, en el navegador del PC o del celular:
+    http://IP-del-robot:6080
+
+  /            la consola (comandos/consola_web/): Cockpit, Mapas, Salud, Calibrar, Ajustes
+  /api/...     la API de los motores y del mapeo (robot_web.py, que solo escucha dentro de la Orin):
+               este servicio la pasa tal cual, solo con la sesión iniciada
+  /sistema/... salud de la Orin, redes WiFi, mapas (información y papelera), ajustes y clave
+               (consola_sistema.py)
+Con PANEL_URL_CLAVE=no en robot.conf abre sin clave (pruebas); si no, nada queda abierto sin la clave. Servicio de usuario robot-panel-url (lo instala
+comandos/instalar_panel_url.sh).
+  Clave:     panel_url clave
+  Registro:  journalctl --user -u robot-panel-url -f
+"""
+import hashlib
+import hmac
+import http.client
+import json
+import os
+import re
+import secrets
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs
+
+AQUI = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, AQUI)
+import consola_sistema  # noqa: E402
+
+WEB = os.path.join(AQUI, "panel_url_web")
+CONSOLA = os.path.join(AQUI, "consola_web")
+FUENTES = {"fuente.ttf": "/usr/share/fonts/truetype/ubuntu/UbuntuSans[wdth,wght].ttf",
+           "fuente-mono.ttf": "/usr/share/fonts/truetype/ubuntu/UbuntuSansMono[wght].ttf"}
+CONF = os.environ.get("ROBOT_CONF") or os.path.expanduser("~/.config/robot_delivery/robot.conf")
+CLAVE_JSON = os.path.join(os.path.dirname(CONF), "panel_url.json")
+SESION_S = 12 * 3600
+ITERACIONES = 200_000        # PBKDF2: ~0.3 s por intento en la Orin
+ESPERA_FALLO_S = 1.0         # tras una clave equivocada (sin bloqueo: se puede volver a probar enseguida)
+TIPOS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+         ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
+         ".json": "application/json", ".ico": "image/x-icon", ".ttf": "font/ttf"}
+SHM = os.environ.get("PANEL_SLAM_DIR", "/dev/shm/panel_slam")
+PROFUNDIDAD = os.path.join(SHM, "profundidad.jpg")   # la escribe vision/detector_objetos.py
+LIDAR = os.path.join(SHM, "lidar.json")              # puntos del LIDAR en vivo (vision/mapa_web.py)
+MAX_CUERPO_API = 65536       # la API de los motores acepta hasta esto
+OPERADOR_S = 20              # una sesión con pedidos en estos segundos cuenta como operador conectado
+# La consola solo carga lo suyo: nada de scripts de otros sitios ni dentro del HTML.
+CSP = ("default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; "
+       "script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+       "form-action 'self'")
+
+
+def log(msg):
+    print(time.strftime("%H:%M:%S"), msg, flush=True)
+
+
+def puerto_api():
+    conf = leer_conf()
+    return int(os.environ.get("ROBOT_WEB_PUERTO") or conf.get("PUERTO_WEB") or 6395)
+
+
+def leer_conf():
+    conf = {}
+    try:
+        with open(CONF, encoding="utf-8") as f:
+            for linea in f:
+                m = re.match(r"\s*([A-Z][A-Z0-9_]*)=(.*)", linea)
+                if m:
+                    conf[m.group(1)] = m.group(2).strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return conf
+
+
+# ------------------------------------------------------------------ clave
+def hash_clave(clave, sal, iteraciones=ITERACIONES):
+    return hashlib.pbkdf2_hmac("sha256", clave.encode(), bytes.fromhex(sal), iteraciones).hex()
+
+
+def guardar_clave(clave):
+    sal = secrets.token_hex(16)
+    datos = {"sal": sal, "iteraciones": ITERACIONES, "hash": hash_clave(clave, sal)}
+    os.makedirs(os.path.dirname(CLAVE_JSON), exist_ok=True)
+    tmp = CLAVE_JSON + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(datos, f)
+    os.replace(tmp, CLAVE_JSON)
+
+
+def clave_correcta(clave):
+    try:
+        with open(CLAVE_JSON) as f:
+            d = json.load(f)
+        return hmac.compare_digest(hash_clave(clave, d["sal"], d.get("iteraciones", ITERACIONES)), d["hash"])
+    except (OSError, ValueError, KeyError):
+        return False
+
+
+def hay_clave():
+    return os.path.exists(CLAVE_JSON)
+
+
+def clave_nueva():
+    """Fácil de dictar: 3 grupos de 4 (sin 0/O ni 1/l)."""
+    letras = "abcdefghjkmnpqrstuvwxyz23456789"
+    return "-".join("".join(secrets.choice(letras) for _ in range(4)) for _ in range(3))
+
+
+sesiones = {}                 # token -> vence (monotonic)
+vistos = {}                   # token -> último pedido (monotonic): operadores conectados
+lock_sesiones = threading.Lock()
+
+
+def sin_clave():
+    """PANEL_URL_CLAVE=no en robot.conf: la consola abre directo, sin pedir clave (modo de pruebas)."""
+    return leer_conf().get("PANEL_URL_CLAVE", "si").lower() in ("no", "0", "false", "off")
+
+
+def sesion_valida(cabecera_cookie):
+    m = re.search(r"(?:^|;\s*)rd_sesion=([A-Za-z0-9_\-]+)", cabecera_cookie or "")
+    if not m:
+        return False
+    with lock_sesiones:
+        ahora = time.monotonic()
+        vence = sesiones.get(m.group(1))
+        if vence is None or vence < ahora:
+            sesiones.pop(m.group(1), None)
+            vistos.pop(m.group(1), None)
+            return False
+        vistos[m.group(1)] = ahora
+        return True
+
+
+def operadores():
+    with lock_sesiones:
+        ahora = time.monotonic()
+        for k in [k for k, v in vistos.items() if ahora - v > 3600]:
+            del vistos[k]
+        return sum(1 for v in vistos.values() if ahora - v < OPERADOR_S)
+
+
+def pagina(nombre, **reemplazos):
+    with open(os.path.join(WEB, nombre), encoding="utf-8") as f:
+        texto = f.read()
+    for k, v in reemplazos.items():
+        texto = texto.replace("{{" + k + "}}", v)
+    return texto.encode()
+
+
+def esc(texto):
+    return (texto.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace('"', "&quot;"))
+
+
+class Manejador(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "RobotDelivery"
+    sys_version = ""
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def _enviar(self, codigo, cuerpo=b"", tipo="text/html; charset=utf-8", extra=None):
+        self.send_response(codigo)
+        self.send_header("Content-Type", tipo)
+        self.send_header("Content-Length", str(len(cuerpo)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(cuerpo)
+
+    def _json(self, datos, codigo=200):
+        self._enviar(codigo, json.dumps(datos, ensure_ascii=False).encode(), "application/json")
+
+    def _ir(self, destino, extra=None):
+        self._enviar(303, b"", extra=dict({"Location": destino}, **(extra or {})))
+
+    def _autorizado(self):
+        if sin_clave():
+            with lock_sesiones:
+                vistos["abierta-" + self.client_address[0]] = time.monotonic()   # cuenta como operador
+            return True
+        return sesion_valida(self.headers.get("Cookie"))
+
+    def _entrada(self, error=""):
+        if not hay_clave():
+            error = "Todavía no hay clave: en la Orin, escribe «panel_url clave»."
+        aj = consola_sistema.ajustes()
+        self._enviar(200, pagina("entrar.html", ERROR=esc(error), CLASE_ERROR="on" if error else "",
+                                 NOMBRE=esc(aj["nombre"]), ACENTO=aj["acento"]))
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        ruta = self.path.split("?")[0]
+        if ruta.startswith("/consola/"):
+            return self._consola_estatico(ruta[len("/consola/"):])
+        if ruta == "/favicon.ico":
+            return self._consola_estatico("icono.svg")
+        if ruta == "/salir":
+            m = re.search(r"rd_sesion=([A-Za-z0-9_\-]+)", self.headers.get("Cookie") or "")
+            if m:
+                with lock_sesiones:
+                    sesiones.pop(m.group(1), None)
+            return self._ir("/", {"Set-Cookie": "rd_sesion=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"})
+        if ruta in ("/entrar", "/index.html"):          # la entrada vieja o un marcador: a la consola
+            return self._ir("/")
+        if not self._autorizado():
+            if ruta.startswith(("/api/", "/sistema/")):
+                return self._json({"error": "sesion"}, 401)
+            return self._entrada()
+        if ruta == "/":
+            with open(os.path.join(CONSOLA, "index.html"), "rb") as f:
+                return self._enviar(200, f.read(), extra={"Content-Security-Policy": CSP})
+        if ruta.startswith("/api/"):
+            return self._proxy()
+        if ruta.startswith("/sistema/"):
+            return self._sistema_get(ruta[len("/sistema/"):])
+        self._enviar(404, b"No existe.", "text/plain; charset=utf-8")
+
+    def do_POST(self):
+        ruta = self.path.split("?")[0]
+        try:
+            largo = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            largo = -1
+        maximo = MAX_CUERPO_API if ruta.startswith(("/api/", "/sistema/")) else 4096
+        if not 0 <= largo <= maximo:
+            self.close_connection = True
+            return self._enviar(413, b"Demasiado grande.", "text/plain; charset=utf-8")
+        crudo = self.rfile.read(largo)
+        cuerpo = crudo.decode(errors="replace")
+        if ruta == "/entrar":
+            if sin_clave():
+                return self._ir("/")
+            ip = self.client_address[0]
+            ahora = time.monotonic()
+            clave = (parse_qs(cuerpo).get("clave") or [""])[0].strip()   # el celular a veces agrega un espacio
+            if hay_clave() and clave_correcta(clave):
+                token = secrets.token_urlsafe(32)
+                with lock_sesiones:
+                    for k in [k for k, v in sesiones.items() if v < ahora]:
+                        del sesiones[k]
+                    sesiones[token] = time.monotonic() + SESION_S
+                log(f"Entró {self.client_address[0]}.")
+                return self._ir("/", {"Set-Cookie": f"rd_sesion={token}; Path=/; Max-Age={SESION_S}; "
+                                                    "HttpOnly; SameSite=Strict"})
+            log(f"Clave equivocada desde {ip}.")
+            time.sleep(ESPERA_FALLO_S)
+            return self._entrada("Clave incorrecta.")
+        if not self._autorizado():
+            return self._json({"error": "sesion"}, 401)
+        if not self._mismo_origen():                  # otra página no puede mandar órdenes con tu sesión
+            return self._json({"error": "origen"}, 403)
+        if ruta.startswith("/api/"):
+            return self._proxy(crudo)
+        if ruta.startswith("/sistema/"):
+            return self._sistema_post(ruta[len("/sistema/"):], cuerpo)
+        self._json({"error": "no existe"}, 404)
+
+    def _mismo_origen(self):
+        origen = self.headers.get("Origin")
+        if not origen or origen == "null":
+            return not origen      # sin Origin (curl, navegadores viejos): vale; "null" no
+        return re.sub(r"^https?://", "", origen) == self.headers.get("Host")
+
+    # ---------------------------------------------------------------- consola
+    def _consola_estatico(self, relativa):
+        if relativa in FUENTES:
+            ruta = FUENTES[relativa]
+        else:
+            relativa = os.path.normpath(relativa).lstrip("/")
+            if relativa.startswith("..") or "/" in relativa or relativa == "index.html":
+                return self._enviar(404, b"No existe.", "text/plain; charset=utf-8")
+            ruta = os.path.join(CONSOLA, relativa)
+        try:
+            with open(ruta, "rb") as f:
+                datos = f.read()
+        except OSError:
+            return self._enviar(404, b"No existe.", "text/plain; charset=utf-8")
+        # la consola se actualiza con solo recargar; las fuentes no cambian
+        cache = "max-age=604800" if relativa in FUENTES else "no-cache"
+        self._enviar(200, datos, TIPOS.get(os.path.splitext(ruta)[1], "application/octet-stream"),
+                     {"Cache-Control": cache})
+
+    def _proxy(self, cuerpo=None):
+        """Pasa el pedido a robot_web.py (127.0.0.1) y devuelve su respuesta; el video (MJPEG) se pasa
+        cuadro a cuadro hasta que el navegador se va."""
+        try:
+            con = http.client.HTTPConnection("127.0.0.1", puerto_api(), timeout=60)
+            cabeceras = {"Content-Type": "application/json"} if cuerpo is not None else {}
+            con.request("POST" if cuerpo is not None else "GET", self.path, body=cuerpo, headers=cabeceras)
+            r = con.getresponse()
+        except OSError:
+            return self._json({"ok": False, "error": "El servicio de motores (robot-web) no responde: "
+                               "en la Orin, «start_robot»."}, 502)
+        tipo = r.getheader("Content-Type") or "application/octet-stream"
+        if tipo.startswith("multipart/"):
+            self.send_response(r.status)
+            self.send_header("Content-Type", tipo)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            try:
+                while True:
+                    trozo = r.read1(65536)
+                    if not trozo:
+                        break
+                    self.wfile.write(trozo)
+                    self.wfile.flush()
+            except OSError:
+                pass
+            finally:
+                con.close()
+            return
+        try:
+            datos = r.read()
+        except OSError:
+            datos = b""
+        finally:
+            con.close()
+        extra = {k: r.getheader(k) for k in ("X-Vista-Ms", "X-Vista-Gpu", "X-Vista-Puntos") if r.getheader(k)}
+        self._enviar(r.status, datos, tipo, extra)
+
+    def _sistema_get(self, que):
+        if que == "estado":
+            try:
+                edad_prof = round(time.time() - os.path.getmtime(PROFUNDIDAD), 1)
+            except OSError:
+                edad_prof = None
+            return self._json(dict(consola_sistema.ajustes(), operadores=operadores(), profundidad_s=edad_prof))
+        if que == "profundidad.mjpg":
+            return self._profundidad()
+        if que == "lidar":
+            try:
+                with open(LIDAR, encoding="utf-8") as f:
+                    datos = json.load(f)
+                datos["edad_s"] = round(time.time() - float(datos.get("t", 0)), 2)
+                datos["vivo"] = datos["edad_s"] < 2.0
+            except (OSError, ValueError, TypeError):
+                datos = {"vivo": False, "puntos": []}
+            return self._json(datos)
+        if que == "salud":
+            return self._json(consola_sistema.salud())
+        if que == "wifi":
+            return self._json(consola_sistema.redes_wifi())
+        if que.startswith("mapa/"):
+            info = consola_sistema.info_mapa(que[len("mapa/"):])
+            return self._json(info) if info else self._json({"error": "Ese mapa no existe."}, 404)
+        self._json({"error": "no existe"}, 404)
+
+    def _profundidad(self):
+        """La profundidad de la cámara a color (MJPEG) mientras el navegador mire."""
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=cuadro")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        ultimo, quieto = 0.0, time.monotonic()
+        try:
+            while time.monotonic() - quieto < 30:        # 30 s sin cuadros nuevos: se corta
+                try:
+                    mt = os.path.getmtime(PROFUNDIDAD)
+                except OSError:
+                    mt = 0.0
+                if mt and mt != ultimo:
+                    try:
+                        with open(PROFUNDIDAD, "rb") as f:
+                            jpg = f.read()
+                    except OSError:
+                        jpg = b""
+                    if jpg:
+                        ultimo, quieto = mt, time.monotonic()
+                        self.wfile.write(b"--cuadro\r\nContent-Type: image/jpeg\r\nContent-Length: " +
+                                         str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
+                        self.wfile.flush()
+                time.sleep(0.08)
+        except OSError:
+            pass
+
+    def _sistema_post(self, que, cuerpo):
+        try:
+            datos = json.loads(cuerpo or "{}")
+            if not isinstance(datos, dict):
+                raise ValueError
+        except ValueError:
+            return self._json({"ok": False, "error": "Datos inválidos."}, 400)
+        if que == "ajustes":
+            try:
+                return self._json({"ok": True, "ajustes": consola_sistema.guardar_ajustes(datos)})
+            except ValueError as e:
+                return self._json({"ok": False, "error": str(e)})
+        if que == "clave":
+            actual, nueva = str(datos.get("actual", "")), str(datos.get("nueva", ""))
+            if not clave_correcta(actual):
+                time.sleep(ESPERA_FALLO_S)
+                return self._json({"ok": False, "error": "La clave actual no es esa."})
+            if len(nueva) < 8 or len(nueva) > 128:
+                return self._json({"ok": False, "error": "La clave nueva debe tener entre 8 y 128 caracteres."})
+            guardar_clave(nueva)
+            log(f"Clave cambiada desde {self.client_address[0]}.")
+            return self._json({"ok": True})
+        m = re.fullmatch(r"mapa/([a-z0-9_]+)/borrar", que)
+        if m:
+            ok, texto = consola_sistema.borrar_mapa(m.group(1))
+            if ok:
+                log(f"Mapa {m.group(1)} a la papelera (desde {self.client_address[0]}).")
+            return self._json({"ok": ok, "texto" if ok else "error": texto})
+        self._json({"error": "no existe"}, 404)
+
+class Servidor(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "clave":
+        import getpass
+        if len(sys.argv) > 2 and sys.argv[2] == "--generar":
+            c = clave_nueva()
+            guardar_clave(c)
+            print(f"Clave del panel por URL: {c}")
+            return
+        c1 = getpass.getpass("Clave nueva para entrar al panel por URL (mínimo 8 caracteres): ")
+        if len(c1) < 8:
+            sys.exit("Muy corta: usa 8 caracteres o más.")
+        if getpass.getpass("Repítela: ") != c1:
+            sys.exit("No coinciden: no cambié nada.")
+        guardar_clave(c1)
+        print("✓ Clave guardada. Los navegadores que ya estaban dentro siguen hasta cerrar sesión.")
+        return
+    conf = leer_conf()
+    puerto = int(os.environ.get("PANEL_URL_PUERTO") or conf.get("PANEL_URL_PUERTO") or 6080)
+    servidor = Servidor(("0.0.0.0", puerto), Manejador)
+    modo = "SIN pedir clave (PANEL_URL_CLAVE=no)" if sin_clave() else \
+        ("con clave" if hay_clave() else "SIN clave creada")
+    log(f"Consola en el puerto {puerto} ({modo}).")
+    servidor.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

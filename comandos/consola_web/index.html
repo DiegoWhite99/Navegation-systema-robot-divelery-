@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Robot Delivery · Consola</title>
+<link rel="icon" href="/consola/icono.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/consola/consola.css">
+<script src="/consola/tema.js"></script>
+</head>
+<body>
+<svg id="sprite" width="0" height="0" style="position:absolute" aria-hidden="true"></svg>
+
+<header class="barra">
+  <div class="robot" id="robot" title="Estado del robot">
+    <span class="punto" id="puntoRobot"></span>
+    <div class="robot-txt"><b id="nombreRobot">Robot Delivery</b><small id="estadoRobot">conectando…</small></div>
+  </div>
+  <div class="chips">
+    <div class="chip" id="chipEnlace" title="Ida y vuelta de las órdenes a la ESP32"><svg class="ic"><use href="#i-wifi"/></svg><span>—</span></div>
+    <div class="chip" id="chipMapeo" title="Mapeo"><svg class="ic"><use href="#i-mapa"/></svg><span>—</span></div>
+    <div class="chip" id="chipOperadores" title="Operadores conectados a la consola"><svg class="ic"><use href="#i-usuarios"/></svg><span>1</span></div>
+  </div>
+  <nav class="menu" id="menu">
+    <a href="#cockpit" data-pg="cockpit"><svg class="ic"><use href="#i-cockpit"/></svg><span>Cockpit</span></a>
+    <a href="#mapas" data-pg="mapas"><svg class="ic"><use href="#i-mapa"/></svg><span>Mapas</span></a>
+    <a href="#salud" data-pg="salud"><svg class="ic"><use href="#i-salud"/></svg><span>Salud</span></a>
+    <a href="#calibrar" data-pg="calibrar"><svg class="ic"><use href="#i-calibrar"/></svg><span>Calibrar</span></a>
+    <a href="#ajustes" data-pg="ajustes"><svg class="ic"><use href="#i-ajustes"/></svg><span>Ajustes</span></a>
+  </nav>
+  <div class="marca">
+    <img src="/consola/icono.svg" alt="" width="34" height="34">
+    <button class="icono-btn" id="bSalir" title="Cerrar sesión en este navegador"><svg class="ic"><use href="#i-salir"/></svg></button>
+  </div>
+</header>
+
+<div class="alerta" id="alerta" role="alert"></div>
+
+<main>
+<!-- ============================================================ COCKPIT -->
+<section class="pagina" id="pg-cockpit">
+  <div class="cockpit">
+    <aside class="columna">
+      <div class="tarjeta">
+        <div class="t-cab"><h3><svg class="ic"><use href="#i-info"/></svg>Información</h3></div>
+        <div class="medidores">
+          <div class="medidor"><span>Velocidad</span>
+            <div class="anillo" id="anVel"><svg viewBox="0 0 100 100"><circle class="fondo" cx="50" cy="50" r="42"/><circle class="valor" cx="50" cy="50" r="42"/></svg>
+              <div class="anillo-txt"><b id="vVel">0</b><small>%</small></div></div></div>
+          <div class="medidor"><span>Enlace ESP32</span>
+            <div class="anillo" id="anEnl"><svg viewBox="0 0 100 100"><circle class="fondo" cx="50" cy="50" r="42"/><circle class="valor" cx="50" cy="50" r="42"/></svg>
+              <div class="anillo-txt"><b id="vEnl">—</b><small>ms p95</small></div></div></div>
+        </div>
+        <dl class="filas">
+          <dt>Orden</dt><dd id="fOrden">detenido</dd>
+          <dt>Motores</dt><dd id="fEsp">—</dd>
+          <dt>Rumbo (IMU)</dt><dd id="fYaw">—</dd>
+          <dt>Pérdida</dt><dd id="fPerdida">—</dd>
+        </dl>
+      </div>
+
+      <div class="tarjeta">
+        <div class="t-cab"><h3><svg class="ic"><use href="#i-mapa"/></svg>Mapeo</h3><span class="etiqueta" id="eMapeo">—</span></div>
+        <div class="segmento ancho tipos" id="tipoMapeo" title="Con qué sensor se hace el mapa">
+          <button data-tipo="3d"><svg class="ic"><use href="#i-camara"/></svg>Cámara 3D</button>
+          <button data-tipo="2d"><svg class="ic"><use href="#i-radar"/></svg>LIDAR 2D</button>
+          <button data-tipo="fusion"><svg class="ic"><use href="#i-camara"/></svg>Cámara + LIDAR</button>
+        </div>
+        <div class="fila-form">
+          <input class="campo" id="zona" maxlength="40" placeholder="Nombre de la zona (opcional)" autocomplete="off">
+        </div>
+        <button class="btn primario ancho" id="bMapear"><svg class="ic"><use href="#i-play"/></svg><span>Empezar a mapear</span></button>
+        <div class="metricas">
+          <div><small id="kArea">Área</small><b id="mArea">—</b></div>
+          <div><small id="kRec">Recorrido</small><b id="mRec">—</b></div>
+          <div><small>Lugares</small><b id="mLug">—</b></div>
+        </div>
+        <div class="guia" id="guiaMapeo"></div>
+      </div>
+
+      <div class="tarjeta crece">
+        <div class="t-cab"><h3><svg class="ic"><use href="#i-pin"/></svg>Lugares</h3></div>
+        <div class="lista" id="listaLugares"></div>
+        <div class="fila-form">
+          <input class="campo" id="nombreLugar" maxlength="40" placeholder="Nombre del lugar" autocomplete="off">
+          <button class="btn" id="bLugar" title="Guarda dónde está el robot ahora con ese nombre"><svg class="ic"><use href="#i-pin"/></svg>Marcar</button>
+        </div>
+      </div>
+    </aside>
+
+    <section class="tarjeta vivo">
+      <div class="t-cab">
+        <h3><svg class="ic"><use href="#i-camara"/></svg>En vivo <span class="rec" id="recVivo"></span></h3>
+        <div class="herramientas">
+          <div class="segmento" id="modoMapa" role="tablist" aria-label="Vista del mapa">
+            <button data-modo="plano">Plano</button>
+            <button data-modo="calor" class="on" title="Distancia a los obstáculos: rojo = el robot no cabe"><svg class="ic"><use href="#i-calor"/></svg>Calor</button>
+            <button data-modo="25d"><svg class="ic"><use href="#i-cubo"/></svg>2.5D</button>
+          </div>
+          <button class="icono-btn" id="bCamara" title="Encender la cámara (usa más RAM)"><svg class="ic"><use href="#i-camara"/></svg></button>
+          <button class="icono-btn" id="bCompleta" title="Pantalla completa"><svg class="ic"><use href="#i-maximizar"/></svg></button>
+        </div>
+      </div>
+      <div class="vivo-grilla" id="vivoGrilla">
+        <div class="celda" id="celdaCam">
+          <div class="celda-cab"><span><svg class="ic"><use href="#i-camara"/></svg>Cámara</span>
+            <div class="segmento chico" id="modoCam"><button data-cam="color" class="on">Color</button><button data-cam="prof">Profundidad</button></div>
+            <button class="mini" data-max="celdaCam" title="Agrandar"><svg class="ic"><use href="#i-maximizar"/></svg></button></div>
+          <img id="video" alt="" hidden>
+          <div class="vacio" id="vacioCam"><svg class="ic grande"><use href="#i-camara"/></svg><p id="vacioCamTxt">La cámara está apagada.</p>
+            <button class="btn" id="bEncenderCam">Encender cámara</button></div>
+        </div>
+        <div class="celda oscura" id="celdaRadar">
+          <div class="celda-cab"><span><svg class="ic"><use href="#i-radar"/></svg>LIDAR</span><span class="dato" id="radarInfo"></span><button class="mini" data-max="celdaRadar" title="Agrandar"><svg class="ic"><use href="#i-maximizar"/></svg></button></div>
+          <canvas id="cvRadar"></canvas>
+          <div class="vacio" id="vacioRadar"><svg class="ic grande"><use href="#i-radar"/></svg><p id="vacioRadarTxt">Los puntos del LIDAR se ven mientras el robot explora solo.</p></div>
+        </div>
+        <div class="celda oscura ancha" id="celdaMapa">
+          <div class="celda-cab"><span><svg class="ic"><use href="#i-mapa"/></svg>Mapa</span><span class="dato" id="mapaInfo"></span>
+            <button class="mini" id="bCentrar" title="Ver todo el mapa"><svg class="ic"><use href="#i-centrar"/></svg></button>
+            <button class="mini" data-max="celdaMapa" title="Agrandar"><svg class="ic"><use href="#i-maximizar"/></svg></button></div>
+          <canvas id="cvMapa"></canvas>
+          <img id="imgVista" alt="" hidden>
+          <div class="leyenda" id="leyCalor" hidden><i class="c1"></i>no cabe<i class="c2"></i>justo<i class="c3"></i>libre</div>
+          <div class="vacio" id="vacioMapa"><svg class="ic grande"><use href="#i-mapa"/></svg><p id="vacioMapaTxt">Empieza a mapear para ver el plano.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="tarjeta controles">
+      <div class="t-cab"><h3>Controles</h3></div>
+      <button class="estop" id="bEstop" title="Frena el robot ya (barra espaciadora)">E-STOP</button>
+      <button class="mosaico" id="bExplorar"><svg class="ic"><use href="#i-robot"/></svg><span>Explorar solo</span></button>
+      <button class="mosaico" id="bMapear2"><svg class="ic"><use href="#i-mapa"/></svg><span>Mapear</span></button>
+      <button class="mosaico" id="bCam2"><svg class="ic"><use href="#i-camara"/></svg><span>Cámara</span></button>
+      <div class="manejo">
+        <div class="pad" id="pad" aria-label="Manejo manual">
+          <button data-k="q" title="Girar en el sitio (Q)"><svg class="ic"><use href="#i-girar-izq"/></svg></button>
+          <button data-k="w" title="Adelante (W)"><svg class="ic"><use href="#i-arriba"/></svg></button>
+          <button data-k="e" title="Girar en el sitio (E)"><svg class="ic"><use href="#i-girar-der"/></svg></button>
+          <button data-k="a" title="Curva a la izquierda (A)"><svg class="ic"><use href="#i-izquierda"/></svg></button>
+          <button data-k="stop" class="pad-stop" title="Frenar (espacio)"><svg class="ic"><use href="#i-cuadrado"/></svg></button>
+          <button data-k="d" title="Curva a la derecha (D)"><svg class="ic"><use href="#i-derecha"/></svg></button>
+          <span></span>
+          <button data-k="s" title="Atrás (S)"><svg class="ic"><use href="#i-abajo"/></svg></button>
+          <span></span>
+        </div>
+        <div class="segmento vertical" id="perfil" title="Velocidad máxima al manejar (teclas 1, 2, 3)">
+          <button data-vel="20">Lento</button><button data-vel="35" class="on">Normal</button><button data-vel="50">Rápido</button>
+        </div>
+        <small class="nota">W A S D · Q E giran · Espacio frena</small>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- ============================================================ MAPAS -->
+<section class="pagina" id="pg-mapas">
+  <div class="titulo-pg"><div><h1>Mapas</h1><p>Mapas guardados, su calidad y el mapa de calor para navegar.</p></div></div>
+  <div class="mapas">
+    <aside class="columna">
+      <div class="tarjeta">
+        <div class="t-cab"><h3><svg class="ic"><use href="#i-play"/></svg>Mapeo</h3><span class="etiqueta" id="eMapeo2">—</span></div>
+        <div class="segmento ancho tipos" id="tipoMapeo2">
+          <button data-tipo="3d"><svg class="ic"><use href="#i-camara"/></svg>Cámara 3D</button>
+          <button data-tipo="2d"><svg class="ic"><use href="#i-radar"/></svg>LIDAR 2D</button>
+          <button data-tipo="fusion"><svg class="ic"><use href="#i-camara"/></svg>Cámara + LIDAR</button>
+        </div>
+        <button class="btn primario ancho" id="bMapear3"><svg class="ic"><use href="#i-play"/></svg><span>Empezar un mapa nuevo</span></button>
+        <div class="guia" id="guiaMapeo2"></div>
+      </div>
+      <div class="tarjeta crece" id="detalle">
+        <div class="t-cab"><h3><svg class="ic"><use href="#i-info"/></svg>Detalles</h3></div>
+        <div id="detalleCuerpo"><div class="vacio-txt">Escoge un mapa de la lista.</div></div>
+      </div>
+    </aside>
+    <section class="tarjeta visor">
+      <div class="t-cab">
+        <h3><svg class="ic"><use href="#i-mapa"/></svg><span id="visorTitulo">Visor de mapas</span></h3>
+        <div class="herramientas" id="visorBarra">
+          <div class="segmento" id="vModo">
+            <button data-vmodo="calor" class="on"><svg class="ic"><use href="#i-calor"/></svg>Calor</button>
+            <button data-vmodo="real">Real</button>
+            <button data-vmodo="plano">Plano</button>
+          </div>
+          <div class="segmento" id="vVer">
+            <button data-vver="arriba" class="on">Arriba</button>
+            <button data-vver="25d"><svg class="ic"><use href="#i-cubo"/></svg>2.5D</button>
+          </div>
+          <button class="icono-btn" data-vgiro="-45" title="Girar"><svg class="ic"><use href="#i-girar-izq"/></svg></button>
+          <button class="icono-btn" data-vgiro="45" title="Girar"><svg class="ic"><use href="#i-girar-der"/></svg></button>
+          <button class="icono-btn" data-vzoom="0.8" title="Alejar"><svg class="ic"><use href="#i-menos"/></svg></button>
+          <button class="icono-btn" data-vzoom="1.25" title="Acercar"><svg class="ic"><use href="#i-mas"/></svg></button>
+        </div>
+      </div>
+      <div class="visor-area oscura" id="visorArea">
+        <canvas id="cvGuardado"></canvas>
+        <img id="imgGuardado" alt="" hidden>
+        <div class="leyenda" id="leyGuardado" hidden><i class="c1"></i>no cabe<i class="c2"></i>justo<i class="c3"></i>libre</div>
+        <div class="pie-visor" id="infoVisor"></div>
+        <div class="vacio" id="vacioVisor"><svg class="ic grande"><use href="#i-mapa"/></svg><p id="vacioVisorTxt">Escoge un mapa de la lista.</p></div>
+      </div>
+    </section>
+    <aside class="tarjeta lista-mapas">
+      <div class="t-cab"><h3>Mapas guardados</h3><button class="icono-btn" id="bRefrescarMapas" title="Actualizar"><svg class="ic"><use href="#i-refrescar"/></svg></button></div>
+      <div class="segmento ancho" id="filtroMapas"><button data-f="todos" class="on">Todos</button><button data-f="2d">2D</button><button data-f="3d">3D</button></div>
+      <div class="lista" id="listaMapas"></div>
+    </aside>
+  </div>
+</section>
+
+<!-- ============================================================ SALUD -->
+<section class="pagina" id="pg-salud">
+  <div class="titulo-pg"><div><h1>Salud del robot</h1><p>La Orin, la red, el enlace con la ESP32, los servicios y los sensores. Se actualiza solo.</p></div>
+    <span class="etiqueta" id="saludHora">—</span></div>
+  <div class="grilla-salud">
+    <div class="tarjeta">
+      <div class="t-cab"><h3><svg class="ic"><use href="#i-chip"/></svg>Sistema</h3></div>
+      <dl class="pares" id="sSistema"></dl>
+      <div class="barras" id="sBarras"></div>
+    </div>
+    <div class="tarjeta">
+      <div class="t-cab"><h3><svg class="ic"><use href="#i-wifi"/></svg>Conectividad</h3></div>
+      <dl class="pares" id="sRed"></dl>
+      <div class="calidad"><div class="calidad-cab"><span>Calidad de la conexión con la ESP32</span><b id="sCalidadTxt">—</b></div>
+        <div class="regla"><i id="sCalidad"></i></div></div>
+    </div>
+    <div class="tarjeta">
+      <div class="t-cab"><h3><svg class="ic"><use href="#i-rayo"/></svg>Enlace con la ESP32</h3>
+        <button class="btn chico" id="bReiniciarEnlace" title="Empieza a medir de cero">Medir de cero</button></div>
+      <div class="numeros" id="sEnlaceNum"></div>
+      <dl class="pares" id="sEnlace"></dl>
+      <div class="prueba-enlace">
+        <div class="nota-enlace" id="sNota" title="S = bien · B = regular · F = mal">—</div>
+        <div class="sello-txt"><b id="sNotaTxt">Sin probar</b><small id="sNotaFecha">Mide 15 s la ida y vuelta de las órdenes (no mueve los motores).</small></div>
+        <button class="btn primario" id="bProbarEnlace"><svg class="ic"><use href="#i-rayo"/></svg><span>Probar comunicación</span></button>
+      </div>
+      <div class="progreso" id="sProgEnl"><i id="sProgEnlI"></i></div>
+      <div class="guia" id="sNotaGuia"></div>
+    </div>
+    <div class="tarjeta">
+      <div class="t-cab"><h3><svg class="ic"><use href="#i-servidor"/></svg>Servicios</h3></div>
+      <div class="lista" id="sServicios"></div>
+    </div>
+    <div class="tarjeta">
+      <div class="t-cab"><h3><svg class="ic"><use href="#i-radar"/></svg>Sensores y placa</h3></div>
+      <div class="lista" id="sSensores"></div>
+    </div>
+    <div class="tarjeta">
+      <div class="t-cab"><h3><svg class="ic"><use href="#i-wifi"/></svg>Redes WiFi visibles</h3><button class="icono-btn" id="bRefrescarWifi" title="Actualizar"><svg class="ic"><use href="#i-refrescar"/></svg></button></div>
+      <div class="lista" id="sWifi"></div>
+      <p class="nota">Cambiar de red desde aquí cortaría la consola. Para unir la Orin a otra red: <code>add_network</code> en la Orin.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ CALIBRAR -->
+<section class="pagina" id="pg-calibrar">
+  <div class="titulo-pg"><div><h1>Calibración</h1><p>Revisión completa, enlace, ruedas, IMU y medidas del robot. Las pruebas con motores piden las ruedas en el aire.</p></div>
+    <button class="btn" id="bRevisar"><svg class="ic"><use href="#i-refrescar"/></svg>Revisar todo</button></div>
+  <div class="tarjeta sello-cab">
+    <div class="sello" id="cSello">—</div>
+    <div class="sello-txt"><b id="cFaltan">Cargando…</b><small id="cFecha"></small></div>
+    <div class="pasos" id="cPasos"></div>
+  </div>
+  <div class="grilla-cal">
+    <div class="tarjeta" id="cRev">
+      <div class="t-cab"><h3><svg class="ic"><use href="#i-lista"/></svg>1 · Revisión</h3></div>
+      <div class="revision" id="cLista"></div>
+    </div>
+    <div class="columna">
+      <div class="tarjeta" id="cEnl">
+        <div class="t-cab"><h3><svg class="ic"><use href="#i-rayo"/></svg>2 · Enlace con la ESP32</h3><span class="etiqueta" id="cEnlEst">—</span></div>
+        <p class="ayuda">Mide 30 s la ida y vuelta de las órdenes. Meta: cada orden confirmada en menos de 1 s (enlace «bien» si el p95 está bajo 150 ms).</p>
+        <div class="numeros" id="cEnlNum"></div>
+        <div class="progreso" id="eBarra"><i id="eProg"></i></div>
+        <button class="btn primario" id="bEnlace"><svg class="ic"><use href="#i-rayo"/></svg><span>Medir 30 s</span></button>
+        <div class="guia" id="eRes"></div>
+      </div>
+      <div class="tarjeta" id="cRue">
+        <div class="t-cab"><h3><svg class="ic"><use href="#i-rueda"/></svg>3 · Ruedas y sensores Hall</h3><span class="etiqueta" id="cRueEst">—</span></div>
+        <div id="rPaso1">
+          <p class="ayuda">Mueve cada rueda unos segundos al 20 % (adelante, atrás y giro en el sitio) y cuenta los pulsos de los Hall. Después dices cómo viste girar cada rueda y te digo qué corregir.</p>
+          <label class="check"><input type="checkbox" id="rAire"> Las ruedas están en el aire (el robot levantado)</label>
+          <button class="btn primario" id="bRuedas" disabled><svg class="ic"><use href="#i-play"/></svg>Probar ruedas</button>
+        </div>
+        <div id="rProbando" hidden>
+          <div class="probando"><span class="giro"></span><b id="rFase">…</b></div>
+          <button class="estop chico" id="bRuedasStop">DETENER</button>
+        </div>
+        <div id="rPaso2" hidden>
+          <table class="tabla" id="rTabla"></table>
+          <p class="ayuda">¿Cómo giró cada rueda cuando el robot debía ir <b>adelante</b>?</p>
+          <div class="elige" data-lado="izq"><span>Rueda izquierda</span>
+            <div class="segmento"><button data-v="adelante">Adelante</button><button data-v="atras">Atrás</button><button data-v="nada">No giró</button></div></div>
+          <div class="elige" data-lado="der"><span>Rueda derecha</span>
+            <div class="segmento"><button data-v="adelante">Adelante</button><button data-v="atras">Atrás</button><button data-v="nada">No giró</button></div></div>
+          <div class="botones"><button class="btn primario" id="bVeredicto" disabled>Ver diagnóstico</button><button class="btn" id="bRepetir">Repetir</button></div>
+        </div>
+        <div class="guia" id="rRes"></div>
+      </div>
+      <div class="tarjeta" id="cImu">
+        <div class="t-cab"><h3><svg class="ic"><use href="#i-brujula"/></svg>4 · IMU</h3><span class="etiqueta" id="cImuEst">—</span></div>
+        <p class="ayuda">Recalibra el giroscopio con el robot quieto (unos segundos). No lo muevas mientras tanto.</p>
+        <button class="btn primario" id="bImu"><svg class="ic"><use href="#i-brujula"/></svg><span>Recalibrar IMU</span></button>
+        <div class="guia" id="iRes"></div>
+      </div>
+      <div class="tarjeta" id="cMed">
+        <div class="t-cab"><h3><svg class="ic"><use href="#i-regla"/></svg>5 · Medidas del robot</h3><span class="etiqueta" id="cMedEst">—</span></div>
+        <p class="ayuda">En metros (el giro del LIDAR en grados). El modo Explorar las usa para saber por dónde cabe.</p>
+        <div class="medidas" id="cMedidas"></div>
+        <button class="btn primario" id="bMedidas">Guardar medidas</button>
+        <div class="guia" id="respMedidas"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ AJUSTES -->
+<section class="pagina" id="pg-ajustes">
+  <div class="titulo-pg"><div><h1>Ajustes</h1><p>Nombre, apariencia, manejo y seguridad de la consola.</p></div></div>
+  <div class="grilla-ajustes">
+    <div class="tarjeta">
+      <div class="t-cab"><h3><svg class="ic"><use href="#i-robot"/></svg>Robot</h3></div>
+      <label class="rotulo" for="aNombre">Nombre que muestra la consola</label>
+      <div class="fila-form"><input class="campo" id="aNombre" maxlength="32"><button class="btn primario" id="bNombre">Guardar</button></div>
+      <p class="nota">Lo ven todos los que entran a la consola.</p>
+    </div>
+    <div class="tarjeta">
+      <div class="t-cab"><h3><svg class="ic"><use href="#i-paleta"/></svg>Apariencia</h3></div>
+      <label class="rotulo">Tema (en este navegador)</label>
+      <div class="segmento" id="aTema"><button data-tema="claro">Claro</button><button data-tema="oscuro">Oscuro</button><button data-tema="auto">Automático</button></div>
+      <label class="rotulo">Color de acento (para todos)</label>
+      <div class="muestras" id="aAcentos"></div>
+    </div>
+    <div class="tarjeta">
+      <div class="t-cab"><h3><svg class="ic"><use href="#i-gamepad"/></svg>Manejo</h3></div>
+      <label class="rotulo">Velocidad al empezar (en este navegador)</label>
+      <div class="segmento" id="aPerfil"><button data-vel="20">Lento · 20 %</button><button data-vel="35">Normal · 35 %</button><button data-vel="50">Rápido · 50 %</button></div>
+      <p class="nota">Con el enlace lento, la ESP32 limita la velocidad al 30 % aunque pidas más. Soltar la tecla, cambiar de ventana o perder la conexión frena el robot.</p>
+    </div>
+    <div class="tarjeta">
+      <div class="t-cab"><h3><svg class="ic"><use href="#i-llave"/></svg>Clave de la consola</h3></div>
+      <form id="fClave" autocomplete="off">
+        <label class="rotulo" for="cActual">Clave actual</label><input class="campo" id="cActual" type="password" autocomplete="current-password">
+        <label class="rotulo" for="cNueva">Clave nueva (mínimo 8 caracteres)</label><input class="campo" id="cNueva" type="password" autocomplete="new-password">
+        <label class="rotulo" for="cNueva2">Repítela</label><input class="campo" id="cNueva2" type="password" autocomplete="new-password">
+        <button class="btn primario" type="submit">Cambiar clave</button>
+      </form>
+      <div class="guia" id="respClave"></div>
+    </div>
+  </div>
+</section>
+</main>
+
+<div class="velo" id="velo" hidden>
+  <div class="dialogo" role="dialog" aria-modal="true" aria-labelledby="dTitulo">
+    <h2 id="dTitulo"></h2><p id="dTexto"></p>
+    <div class="botones"><button class="btn" id="dNo">Cancelar</button><button class="btn primario" id="dSi">Aceptar</button></div>
+  </div>
+</div>
+<div class="avisos" id="avisos" aria-live="polite"></div>
+
+<script src="/consola/iconos.js"></script>
+<script src="/consola/nucleo.js"></script>
+<script src="/consola/cockpit.js"></script>
+<script src="/consola/mapas.js"></script>
+<script src="/consola/salud.js"></script>
+<script src="/consola/calibrar.js"></script>
+<script src="/consola/ajustes.js"></script>
+</body>
+</html>

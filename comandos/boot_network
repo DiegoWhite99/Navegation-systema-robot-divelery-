@@ -1,0 +1,13 @@
+#!/bin/bash
+# Cómo arranca la red al encender la Orin:  boot_network lugar | boot_network ap | boot_network wifi
+source "$(dirname "$(readlink -f "$0")")/red_lib.sh"
+case "$1" in
+  lugar) v=lugar; d="se une solo a la WiFi del lugar (redes guardadas) y nunca enciende el hotspot $AP_SSID" ;;
+  ap)    v=ap;    d="siempre arranca con la red $AP_SSID" ;;
+  wifi)  v=wifi;  d="se conecta a una WiFi guardada ($AP_SSID solo si no encuentra ninguna en 60 s)" ;;
+  "")    echo "Arranque actual: ${ARRANQUE_RED:-ap}   (cambia con: boot_network lugar | ap | wifi)"; exit 0 ;;
+  *)     echo "Uso: boot_network lugar | boot_network ap | boot_network wifi"; exit 1 ;;
+esac
+sed -i "s/^ARRANQUE_RED=.*/ARRANQUE_RED=$v/" "$CONF" && ARRANQUE_RED=$v || exit 1
+nmcli -t -f NAME con show 2>/dev/null | grep -qx "$AP_CON" && reforzar_hotspot
+echo "Al encender, la Orin $d."

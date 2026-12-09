@@ -1,0 +1,13 @@
+#!/bin/bash
+# La consola del robot en el navegador (servicio robot-panel-url).
+#   panel_url          dirección para el navegador y estado
+#   panel_url clave    cambia la clave para entrar
+DIR="$(dirname "$(readlink -f "$0")")"
+case "$1" in
+  clave) exec python3 "$DIR/panel_url.py" clave ;;
+esac
+source <(sed -n '/^url_panel()/,/^}/p' "$DIR/abrir_panel")
+echo "CONSOLA DEL ROBOT"
+printf "  %-22s %s\n" robot-panel-url "$(systemctl --user is-active robot-panel-url 2>/dev/null)"
+echo "  En el navegador del PC o del celular (misma red):  $(url_panel)"
+[ -f "$HOME/.config/robot_delivery/panel_url.json" ] || echo "  ! todavía no hay clave: panel_url clave"

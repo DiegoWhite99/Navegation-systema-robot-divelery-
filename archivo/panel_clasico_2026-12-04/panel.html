@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robot Delivery · Panel clásico</title>
+<style>
+  :root{--bg:#14181e;--panel:#1c222a;--panel2:#242b35;--linea:#323d4b;--texto:#dde3ea;--tenue:#8b97a6;
+        --acero:#6199d1;--cian:#42bdc2;--lima:#a8c761;--ambar:#f28f29;--rojo:#e5534b;--oscuro:#0f1216}
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;overflow:hidden}
+  body{background:var(--oscuro);color:var(--texto);font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,"Ubuntu",sans-serif}
+  header{position:absolute;top:0;left:0;right:0;height:40px;display:flex;align-items:center;gap:10px;padding:0 12px;
+         background:var(--panel);border-bottom:1px solid var(--linea)}
+  .marca{display:flex;align-items:center;gap:9px;font-weight:600;letter-spacing:.02em}
+  .marca small{color:var(--tenue);font-weight:500;letter-spacing:.16em;text-transform:uppercase;font-size:10.5px}
+  .sep{width:1px;height:18px;background:var(--linea)}
+  .estado{margin-left:auto;display:flex;align-items:center;gap:7px;padding:4px 11px;border:1px solid var(--linea);
+          border-radius:999px;color:var(--tenue);font-size:12px;white-space:nowrap}
+  .estado i{width:8px;height:8px;border-radius:50%;background:var(--tenue)}
+  .estado.ok{color:var(--texto)} .estado.ok i{background:var(--lima)}
+  .estado.aviso i{background:var(--ambar)} .estado.mal i{background:var(--rojo)}
+  header button{background:var(--panel2);color:var(--texto);border:1px solid var(--linea);border-radius:6px;
+                padding:6px 11px;font:inherit;cursor:pointer;white-space:nowrap}
+  header button:hover{border-color:var(--acero)}
+  .volver{color:var(--texto);text-decoration:none;padding:6px 11px;border:1px solid var(--linea);border-radius:6px;background:var(--panel2)}
+  .volver:hover{border-color:var(--acero)}
+  main{position:absolute;top:41px;left:0;right:0;bottom:0}
+  #pantalla{position:absolute;inset:0;background:var(--oscuro)}
+  .velo{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:#0f1216ee;z-index:5}
+  .velo.on{display:flex}
+  .aviso{width:min(470px,92vw);background:var(--panel);border:1px solid var(--linea);border-radius:10px;padding:24px 24px 20px}
+  .aviso h2{margin:0 0 8px;font-size:16px;font-weight:600}
+  .aviso p{margin:0 0 16px;color:var(--tenue);font-size:13.5px}
+  .aviso button{background:var(--acero);border:0;color:#fff;border-radius:6px;padding:10px 16px;
+                font:600 12.5px/1 inherit;letter-spacing:.06em;cursor:pointer}
+  .aviso button[disabled]{opacity:.55;cursor:default}
+  .aviso .resp{margin-top:12px;font-size:12.5px;color:var(--tenue);min-height:1em}
+  @media (max-width:640px){ .marca small,.sep{display:none} #bPantalla{display:none} }
+</style>
+</head>
+<body>
+<header>
+  <div class="marca">
+    <svg width="22" height="22" viewBox="0 0 38 38" aria-hidden="true">
+      <rect x="9" y="12" width="20" height="14" rx="3" fill="none" stroke="#42bdc2" stroke-width="2.6"/>
+      <circle cx="15" cy="19" r="2.2" fill="#42bdc2"/><circle cx="23" cy="19" r="2.2" fill="#42bdc2"/>
+      <path d="M19 12V7" stroke="#6199d1" stroke-width="2.6" stroke-linecap="round"/>
+      <circle cx="13" cy="30" r="2.4" fill="#6199d1"/><circle cx="25" cy="30" r="2.4" fill="#6199d1"/>
+    </svg>
+    Robot Delivery <span class="sep"></span><small>Panel clásico</small>
+  </div>
+  <a class="volver" href="/" title="Volver a la consola">← Consola</a>
+  <div class="estado aviso" id="estado"><i></i><span>Conectando…</span></div>
+  <button id="bPantalla" title="Pantalla completa">Pantalla completa</button>
+  <button id="bSalir" title="Cerrar la sesión de este navegador (el panel sigue en el robot)">Salir</button>
+</header>
+<main>
+  <div id="pantalla"></div>
+  <div class="velo" id="velo"><div class="aviso">
+    <h2 id="vTitulo"></h2><p id="vTexto"></p>
+    <button id="vBoton"></button><div class="resp" id="vResp"></div>
+  </div></div>
+</main>
+<script type="module">
+import RFB from '/novnc/core/rfb.js';
+
+const $ = id => document.getElementById(id);
+let rfb = null, intentos = 0, saliendo = false, reintento = null, abriendo = false;
+
+function estado(texto, clase){
+  $('estado').className = 'estado ' + clase;
+  $('estado').querySelector('span').textContent = texto;
+}
+
+function conectar(){
+  clearTimeout(reintento);
+  estado('Conectando…', 'aviso');
+  rfb = new RFB($('pantalla'), (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/vnc',
+                {shared: true});
+  rfb.scaleViewport = true;          // el panel entero, a la medida de la ventana
+  rfb.resizeSession = false;
+  rfb.focusOnClick = true;
+  rfb.qualityLevel = 7;
+  rfb.compressionLevel = 2;
+  rfb.background = '#0f1216';
+  rfb.addEventListener('connect', () => { intentos = 0; estado('Conectado', 'ok'); rfb.focus(); });
+  rfb.addEventListener('disconnect', () => {
+    rfb = null;
+    if (saliendo) return;
+    const s = Math.min(10, 2 + 2 * intentos++);
+    estado(`Sin conexión · reintento en ${s} s`, 'mal');
+    reintento = setTimeout(conectar, s * 1000);
+  });
+}
+
+function velo(titulo, texto, boton){
+  $('velo').classList.toggle('on', !!titulo);
+  if (!titulo){ $('vResp').textContent = ''; return; }
+  $('vTitulo').textContent = titulo;
+  $('vTexto').textContent = texto;
+  $('vBoton').textContent = boton || '';
+  $('vBoton').style.display = boton ? '' : 'none';
+}
+
+async function revisar(){
+  let r;
+  try { r = await fetch('/estado', {cache: 'no-store'}); } catch (e) { return; }
+  if (r.status === 401){ location.href = '/'; return; }
+  const e = await r.json(), p = e.panel || {};
+  const ab = abriendo || !!e.abriendo;          // lo abre este botón o el robot (al entrar se abre solo)
+  if (!e.pantalla)
+    velo('La pantalla del panel está apagada', 'En la Orin: systemctl --user start robot-panel-pantalla');
+  else if (p.estado === 'cerrado')
+    velo(ab ? 'Abriendo el panel…' : 'El panel está cerrado', 'Se abre en el robot y lo ves aquí, tal cual.',
+         ab ? '' : 'ABRIR EL PANEL');
+  else if (p.estado === 'otra')
+    velo('El panel está abierto en otra pantalla',
+         p.trabajando ? 'Está trabajando allá (cámara, mapeo o LIDAR). Termina allá y vuelve a intentar.'
+                      : 'Puedes traerlo aquí: se cierra allá y se abre en este navegador.',
+         p.trabajando ? '' : 'TRAER EL PANEL AQUÍ');
+  else
+    velo('');
+}
+
+$('vBoton').addEventListener('click', async () => {
+  abriendo = true; $('vBoton').disabled = true;
+  $('vResp').textContent = 'Abriendo el panel (unos segundos)…';
+  try {
+    const r = await (await fetch('/abrir', {method: 'POST'})).json();
+    $('vResp').textContent = r.texto || (r.ok ? 'Listo.' : 'No se pudo abrir.');
+  } catch (e) { $('vResp').textContent = 'No se pudo hablar con el robot.'; }
+  $('vBoton').disabled = false;
+  abriendo = false;
+  revisar();
+});
+$('bPantalla').addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen().catch(() => {});
+});
+document.addEventListener('fullscreenchange', () => {
+  $('bPantalla').textContent = document.fullscreenElement ? 'Salir de pantalla completa' : 'Pantalla completa';
+  if (rfb) rfb.focus();
+});
+$('bSalir').addEventListener('click', () => { saliendo = true; if (rfb) rfb.disconnect(); location.href = '/salir'; });
+
+conectar();
+revisar();
+setInterval(revisar, 3000);
+</script>
+</body>
+</html>

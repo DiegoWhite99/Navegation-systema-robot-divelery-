@@ -1,0 +1,10 @@
+#!/bin/bash
+# Muestra las IP de la Orin y cómo entrar por SSH y al panel (por URL, con clave) desde cada red.
+source "$(dirname "$(readlink -f "$0")")/red_lib.sh"
+mostrar() { local ip; ip=$(ip_de "$1"); [ -n "$ip" ] && printf "  %-22s %-15s ssh robotic@%-15s http://%s:%s\n" "$2" "$ip" "$ip" "$ip" "${PANEL_URL_PUERTO:-6080}"; }
+c=$(conexion_wifi)
+if [ "$c" = "$AP_CON" ]; then nombre="WiFi (hotspot)"; elif [ -n "$c" ]; then nombre="WiFi ($(ssid_de "$c"))"; else nombre="WiFi"; fi
+mostrar "$IFACE_WIFI" "$nombre"
+mostrar enP8p1s0 "Cable de red"
+mostrar l4tbr0 "Cable USB"
+echo "  En la misma red también sirve:  ssh robotic@robotic.local   ·   http://robotic.local:${PANEL_URL_PUERTO:-6080}  (el panel)"

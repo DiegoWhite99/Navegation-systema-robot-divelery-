@@ -1,0 +1,9 @@
+#!/bin/bash
+# Estado del servicio del robot y dónde está expuesto.
+source "$(dirname "$(readlink -f "$0")")/red_lib.sh"
+if systemctl is-active --quiet robot-web; then
+  echo "servidor web: encendido (puerto $PUERTO_WEB)"; "$(dirname "$(readlink -f "$0")")/ip_robot"
+else
+  echo "servidor web: apagado  (enciéndelo con start_robot)"
+fi
+systemctl is-active --quiet cosmos-vision && echo "cosmos: encendido" || echo "cosmos: apagado"
