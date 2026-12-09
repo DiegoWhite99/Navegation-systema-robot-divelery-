@@ -1,1 +1,284 @@
-# Navegation-systema-robot-divelery-
+# Robot Delivery · Sistema de navegación
+
+Robot de reparto autónomo sobre una **NVIDIA Jetson Orin Nano Super 8 GB** con **ROS 2 Jazzy**. Mapea en 2D con un LIDAR y en 3D con una cámara de profundidad, explora solo con un agente por fronteras y se maneja desde una **consola web local**. Los motores los mueve una **ESP32-S3** por WiFi, con órdenes firmadas.
+
+| | |
+|---|---|
+| **Cómputo** | Jetson Orin Nano Super 8 GB · Ubuntu 24.04 (aarch64) · JetPack 7.2 · modo de energía 15 W |
+| **Software** | ROS 2 Jazzy · Python 3.12 · RTAB-Map · slam_toolbox · YOLO11n (ONNX en GPU) · CuPy (CUDA) |
+| **Sensores** | Cámara de profundidad Orbbec Astra Pro (mapa 3D) · LIDAR YDLIDAR X2/X2L (mapa 2D, 360°) |
+| **Motores** | ESP32-S3 · controladores BLDC ZS-X11H · sensores Hall · IMU · UDP por WiFi con firma HMAC-SHA256 |
+| **Interfaz** | Consola web en el puerto 6080 (Cockpit, Mapas, Salud, Calibrar, Ajustes) · panel Tk por `ssh -Y` |
+
+---
+
+## Métricas principales
+
+| Métrica | Valor | Cómo se midió |
+|---|---|---|
+| Enlace Orin ↔ ESP32, ida y vuelta | **mediana 35 ms · p95 149 ms · máx. 278 ms · 0 % de pérdida** | `prueba_enlace 30` en la WiFi del lugar (4-dic-2026) |
+| Meta del enlace | **< 1 s ✓** (enlace «ok» si p95 < 150 ms) | ídem |
+| Costo de un mapeo 2D (LIDAR) | **0.49 GB de RAM · 52 % de CPU** (medio núcleo) | `medir_mapeo.py`, sin el driver del sensor |
+| Costo de un mapeo 3D (cámara) | **1.31 GB de RAM · 151 % de CPU** (1.5 núcleos) | ídem |
+| Error del mapa 2D con el robot en movimiento | **~50 cm → 8–10 cm** | simulación (`probar_mapeo2d.py`), odometría con `icp_odometry` |
+| Piso explorado (casa de 10 × 8 m) | **95–100 %**, termina solo en 8–9 min | simulación (`probar_agente.py`), exploración por fronteras |
+| Agente Explorar | **24/24 escenarios sin choques ni roces** | 12 escenarios a 0.2 y 0.3 m/s |
+| Dibujo de una vista de mapa (plano de 21 × 20 m) | **0.1 s en GPU** (1 s en CPU) | `vista_mapa.py` con CuPy |
+| Detector de objetos YOLO11n | **~23 ms por imagen** en GPU (CUDA) | onnxruntime-gpu |
+| Mapeo 3D real desde la consola | 142 s · 2.27 m · 39 nodos · 7 cierres de lazo · **error máx. 9 cm** | robot real (4-dic-2026) |
+
+### Costo de mapear: 2D contra 3D
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/recursos_2d_3d_oscuro.png">
+  <img alt="RAM y CPU de un mapeo 2D (0.49 GB, 52 %) frente a uno 3D (1.31 GB, 151 %)" src="docs/img/recursos_2d_3d_claro.png">
+</picture>
+
+El 3D gasta **2.7 veces la RAM y 2.9 veces la CPU** del 2D. Con 8 GB compartidos entre CPU y GPU, la RAM es el recurso escaso: el asistente Cosmos (~2.7 GB) solo se enciende cuando se usa.
+
+### Enlace con la ESP32: antes y después de corregir el firmware
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/enlace_esp32_oscuro.png">
+  <img alt="Ida y vuelta de cada orden: la mediana bajó de 76 a 35 ms, el p95 de 752 a 149 ms, el máximo de 989 a 278 ms y el mayor corte de 1160 a 329 ms" src="docs/img/enlace_esp32_claro.png">
+</picture>
+
+La causa era la búsqueda de la IMU: el firmware la reintentaba cada 2 s con pausas que bloqueaban el bucle ~750 ms y la cola UDP se desbordaba. Ahora la consulta es corta y se calibra una muestra por vuelta.
+
+### Lo que cambió con cada mejora
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/mejoras_oscuro.png">
+  <img alt="Error del mapa 2D de 50 a 9 cm, dibujo de una vista de 1.0 a 0.1 s y piso explorado de 65–94 % a 95–100 %" src="docs/img/mejoras_claro.png">
+</picture>
+
+### Pruebas que pasan sin el robot
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/pruebas_oscuro.png">
+  <img alt="Casos superados por cada banco de pruebas, todos al 100 %" src="docs/img/pruebas_claro.png">
+</picture>
+
+| Banco de pruebas | Casos | Comando |
+|---|---:|---|
+| Firma HMAC: C del firmware = Python | 199 | `python3 esp32/probar_firma.py` |
+| Calibración (ESP32 simulada con fallas de montaje) | 68 | `python3 comandos/probar_calibracion.py` |
+| Consola web (gateway: clave, sesión, proxy, origen…) | 41 | `python3 comandos/probar_panel_url.py` |
+| Puente Orin ↔ ESP32, con y sin firma | 36 | `python3 esp32/probar_puente.py` |
+| Mapeo 3D y Cámara + LIDAR | 28 | `python3 comandos/probar_mapeo3d.py` |
+| Explorar de punta a punta (ROS + servicio + web) | 24 | `python3 navegacion/probar_explorar.py` |
+| Agente en escenarios simulados | 24 | `python3 navegacion/probar_agente.py -j 4` |
+| Consola en Chromium real | 21 | Chromium sin pantalla por DevTools |
+
+Las gráficas salen de `docs/graficos/generar_graficos.py`: si se vuelve a medir, se cambian los números ahí y se corre otra vez.
+
+---
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+    subgraph PC["PC o celular"]
+        NAV["Navegador"]
+    end
+
+    subgraph ORIN["Jetson Orin Nano"]
+        CONSOLA["panel_url.py<br/>consola web :6080"]
+        WEB["robot_web.py<br/>API de motores :6395<br/>(solo local)"]
+        MAPEO["robot_mapeo.py<br/>servicio de mapeo"]
+        PANEL["slam_control_panel.py<br/>panel Tk (opcional)"]
+        SHM[("/dev/shm/panel_slam/<br/>estado.json · pedidos/<br/>plano.png · lidar.json<br/>agente.json")]
+        subgraph ROS["ROS 2 Jazzy"]
+            CAM["Astra Pro"]
+            LID["YDLIDAR X2"]
+            RTAB["RTAB-Map (3D)"]
+            SLAM["slam_toolbox<br/>+ icp_odometry (2D)"]
+            DET["detector YOLO11n<br/>(GPU)"]
+            MW["mapa_web.py<br/>plano en vivo (GPU)"]
+            AG["agente_ros.py<br/>Explorar + fronteras"]
+        end
+    end
+
+    subgraph ESP["ESP32-S3"]
+        FW["robot_motores.ino<br/>PID · Hall · IMU"]
+        MOT["Motores BLDC"]
+    end
+
+    NAV -- "HTTP" --> CONSOLA
+    CONSOLA -- "/api/*" --> WEB
+    CONSOLA -- "/sistema/*" --> SHM
+    WEB -- "pedidos/" --> SHM
+    SHM -- "pedidos/" --> MAPEO
+    MAPEO -- "estado.json" --> SHM
+    MAPEO -- "lanza" --> ROS
+    PANEL -. "si está abierto" .-> SHM
+    CAM --> RTAB & DET
+    LID --> SLAM & AG
+    RTAB & SLAM --> MW
+    MW --> SHM
+    DET --> SHM
+    AG -- "/api/manejar" --> WEB
+    WEB -- "UDP 4210<br/>órdenes firmadas" --> FW
+    FW --> MOT
+```
+
+Los procesos se comunican por **archivos en `/dev/shm/panel_slam/`** (escritos con `.tmp` + `os.replace`), no por ROS. Así la consola, el servicio de mapeo y el panel funcionan por separado, y si uno se cae los demás siguen.
+
+| Componente | Archivo | Qué hace |
+|---|---|---|
+| Consola web | `comandos/panel_url.py` + `comandos/consola_web/` | Entrada principal: clave PBKDF2, sesión de 12 h, revisa el origen de cada POST, hace de proxy a la API |
+| API de motores | `comandos/robot_web.py` + `comandos/esp32_puente.py` | Dueña del enlace con la ESP32; decide quién puede mover el robot (persona o agente) |
+| Servicio de mapeo | `comandos/robot_mapeo.py` | Mapea en 2D, 3D o Cámara + LIDAR sin ventana; guarda el mapa y su calidad |
+| Panel Tk | `slam_control_panel.py` | Orquestador original con ventana (ASISTENTE con Cosmos, RViz) |
+| Visión | `vision/` | Detector YOLO, plano en vivo, vistas 3D en GPU, voz (Piper TTS) |
+| Navegación | `navegacion/` | Agente Explorar, planificador por fronteras, simulador del mundo y del LIDAR |
+| Firmware | `esp32/robot_motores/` | PID, Hall, IMU, watchdog, órdenes firmadas, carga por WiFi (OTA) |
+
+---
+
+## Flujos
+
+### Una orden de manejo y sus capas de seguridad
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as Persona (navegador)
+    participant C as Consola :6080
+    participant W as robot_web :6395
+    participant E as ESP32
+
+    loop cada 100 ms mientras se mantiene la tecla
+        P->>C: POST /api/manejar
+        C->>W: proxy
+        W->>E: CTRL FWD 35 s<n> f<firma>
+        E-->>W: STATUS con seq (mide la ida y vuelta)
+    end
+    P->>C: suelta la tecla / pierde el foco
+    C->>W: POST /api/parar
+    W->>E: STOP (se repite cada 50 ms hasta «OK STOP»)
+    Note over W: Hombre muerto: 0.35 s sin órdenes → STOP
+    Note over E: Watchdog: 0.5 s sin órdenes → frena<br/>Sin WiFi → frena al instante<br/>Sin firma válida → ignora (salvo STOP)
+```
+
+| Estado del enlace | Condición | Qué hace el robot |
+|---|---|---|
+| **ok** | p95 ≤ 150 ms y pérdida ≤ 5 % | velocidad normal |
+| **lento** | p95 > 150 ms, pérdida > 5 % o 0.3 s sin respuesta | velocidad máxima 30 % |
+| **caído** | 0.8 s sin respuesta | rechaza todo movimiento |
+
+### Un mapeo desde la consola
+
+```mermaid
+flowchart TD
+    A["Cockpit: MAPEAR<br/>Cámara 3D · LIDAR 2D · Cámara + LIDAR"] --> B["POST /api/mapeo {tipo}"]
+    B --> C["robot_web escribe pedidos/*.json"]
+    C --> D{"¿Quién atiende?"}
+    D -- "panel Tk abierto" --> P["el panel (solo 3D)"]
+    D -- "si no" --> S["servicio robot-mapeo"]
+    S --> T{"tipo"}
+    T -- "2d" --> L2["bringup: LIDAR + icp_odometry + slam_toolbox"]
+    T -- "3d" --> L3["cámara + RTAB-Map + detector YOLO"]
+    T -- "fusion" --> LF["LIDAR + icp_odometry → odom<br/>cámara + RTAB-Map con scan"]
+    L2 & L3 & LF --> M["mapa_web.py: plano.png + plano.json"]
+    M --> G["estado.json con guía (texto + voz)"]
+    G --> H["TERMINAR"]
+    H --> I["guardar en mapas/2d o mapas/3d<br/>+ _info.json con la calidad"]
+```
+
+### El agente «Explorar solo»
+
+```mermaid
+stateDiagram-v2
+    [*] --> AVANZA
+    AVANZA --> OBSTACULO: algo en el pasillo del robot
+    OBSTACULO --> AVANZA: se quitó (t_espera)
+    OBSTACULO --> BUSCA: sigue ahí
+    BUSCA --> GIRA: rumbo libre (cada 10°, hacia la frontera)
+    BUSCA --> RETROCEDE: no hay rumbo libre
+    RETROCEDE --> BUSCA
+    GIRA --> AVANZA: frente libre y giro medido con el LIDAR
+    GIRA --> GIRO_INVERTIDO: gira al lado contrario (> 25°)
+    AVANZA --> ATASCADO: no avanza
+    GIRO_INVERTIDO --> [*]: STOP y se apaga
+    AVANZA --> [*]: Cierre: sin fronteras → «fin completo»
+```
+
+Cada 2 s, `fronteras.py` planea sobre el mapa de slam_toolbox (Dijkstra a 10 cm, lejos de lo ocupado) y le da al agente el rumbo hacia lo que falta por ver. **Cualquier orden de una persona** (STOP, teclas, DETENER) o **2 s sin latido** de la página le quitan el permiso para mover el robot.
+
+---
+
+## Puesta en marcha
+
+```bash
+# Entorno ROS 2
+source /opt/ros/jazzy/setup.bash && source ~/Documents/ROS/ros2_ws/install/setup.bash
+
+# Compilar el workspace (los drivers de terceros se bajan aparte: ver ros2_ws/parches/TERCEROS.md)
+cd ~/Documents/ROS/ros2_ws && colcon build
+
+# Consola web y servicio de mapeo (una vez, sin sudo)
+~/Documents/ROS/comandos/instalar_panel_url.sh
+
+# Firmware de la ESP32: la primera vez por cable, después por WiFi
+cd ~/Documents/ROS/esp32 && ./cargar_esp32.sh        # o: ./cargar_esp32.sh wifi
+```
+
+Luego se entra desde el navegador a `http://IP-del-robot:6080`.
+
+| Comando | Qué hace |
+|---|---|
+| `delivery` | Enciende el servicio de motores y la consola y muestra la dirección |
+| `calibration` | Revisa energía, red, servicios, ESP32, enlace, firma, IMU, Hall, cámara y LIDAR (solo mira) |
+| `prueba_enlace 30` | Mide la ida y vuelta con la ESP32 durante 30 s y da el veredicto de la meta (< 1 s) |
+| `stop_now` | Frena los motores |
+| `help_robot` | Lista todos los comandos |
+
+> ⚠️ Los motores se prueban siempre con las **ruedas en el aire** y a velocidad baja.
+
+---
+
+## Estado de las fases
+
+| Fase | Estado |
+|---|---|
+| Red, `delivery`, `calibration` | ✅ Terminado y probado |
+| Memoria (Cosmos bajo demanda: 0.1 → 1.7 GB libres) | ✅ Probado |
+| Enlace con la ESP32 (< 1 s) y firmware v3 con órdenes firmadas | 🟡 Cargado y medido ✓. Falta revisar la IMU y los Hall |
+| Consola web (Cockpit, Mapas, Salud, Calibrar, Ajustes) | 🟡 Instalada y en uso |
+| Mapeo 2D, 3D y Cámara + LIDAR desde la web | 🟡 Hecho; falta medir un mapeo 2D real |
+| Agente «Explorar solo» con fronteras | 🟡 Probado en simulación; falta en el robot |
+| Modo calibración | 🟡 Probado con la ESP32 simulada |
+| 0. Motores | 🟡 Firmware cargado; falta la señal de los Hall |
+| 1. Odometría por ruedas | ❌ Pendiente |
+| 3. Ubicarse en un mapa guardado | ❌ Pendiente |
+| 4. Ir solo a un punto (Nav2) | ❌ Pendiente |
+| 5. Órdenes por voz o texto a Cosmos («ve a Marca 1») | ❌ Pendiente |
+
+El detalle de cada fase está en [`ROBOT_DELIVERY.md`](ROBOT_DELIVERY.md).
+
+---
+
+## Estructura del repositorio
+
+```
+├── comandos/            Consola web, API de motores, servicio de mapeo y comandos de la terminal
+├── navegacion/          Agente Explorar, fronteras, simulador y sus pruebas
+├── vision/              Detector YOLO, plano en vivo, vistas en GPU, voz
+├── esp32/               Firmware de los motores, puente simulado y pruebas de la firma
+├── ros2_ws/             Workspace ROS 2 (slam_toolbox_bringup y parches de los drivers)
+├── docs/                Gráficas de este README y su generador
+├── informes/            Informe de arquitectura (HTML y PDF)
+├── archivo/             Versiones anteriores de la app web y del panel clásico
+└── slam_control_panel.py  Panel Tk (orquestador original)
+```
+
+No se suben al repositorio: los mapas, los modelos, el entorno virtual de `vision/`, los compilados de ROS, `esp32/robot_motores/red_config.h` (lleva las claves) ni los respaldos `*.bak*`.
+
+## Documentación
+
+- [`ROBOT_DELIVERY.md`](ROBOT_DELIVERY.md): comandos, conexiones y estado detallado de las fases.
+- [`GUIA_ROBOT_REPARTO.md`](GUIA_ROBOT_REPARTO.md): arquitectura, versiones y solución de problemas.
+- [`esp32/CONEXION.md`](esp32/CONEXION.md): pines y cableado de la ESP32 (sensores Hall a 3.3 V como máximo).
+- [`SESION_ROS_SLAM.md`](SESION_ROS_SLAM.md): registro de la instalación de ROS 2, SLAM y el LIDAR.
+- [`informes/arquitectura/`](informes/arquitectura/): informe de arquitectura en PDF.
