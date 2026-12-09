@@ -18,8 +18,11 @@ import http.client
 import json
 import os
 import re
+import fcntl
 import secrets
 import socket
+import struct
+import termios
 import sys
 import threading
 import time
@@ -45,6 +48,15 @@ TIPOS = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
 SHM = os.environ.get("PANEL_SLAM_DIR", "/dev/shm/panel_slam")
 PROFUNDIDAD = os.path.join(SHM, "profundidad.jpg")   # la escribe vision/detector_objetos.py
 MIRANDO_PROFUNDIDAD = os.path.join(SHM, "mirando_profundidad")   # mientras alguien mira: 30 fps
+VISTA_JPG = os.path.join(SHM, "vista.jpg")                       # la cámara con recuadros (detector)
+MIRANDO_CAMARA = os.path.join(SHM, "mirando_camara")             # mientras alguien mira: 30 fps
+# Video al ritmo de la red: un cuadro nuevo sale solo cuando el anterior ya casi se entregó (cola de
+# envío del socket, TIOCOUTQ). Por una WiFi lenta baja los fps, pero nunca se atrasa ni la llena.
+COLA_MAX = 24 * 1024
+# Calidad adaptable: si la red no alcanza (pocos fps y cuadros esperando), se baja la calidad y luego
+# el tamaño para mantener los fps; con la red holgada se sube. (ancho, calidad JPEG); 0 = como viene.
+NIVELES_VIDEO = [(0, 0), (480, 55), (360, 55), (360, 40), (240, 55), (240, 35)]
+FPS_META = 22
 LIDAR = os.path.join(SHM, "lidar.json")              # puntos del LIDAR en vivo (vision/mapa_web.py)
 MAX_CUERPO_API = 65536       # la API de los motores acepta hasta esto
 OPERADOR_S = 20              # una sesión con pedidos en estos segundos cuenta como operador conectado
@@ -158,6 +170,35 @@ def esc(texto):
 
 
 
+_cv2 = None
+
+
+def adaptar_cuadro(jpg, nivel, fps):
+    """El cuadro al tamaño y calidad del nivel, con los fps que llegan en una esquina (None si no se puede)."""
+    global _cv2
+    ancho, calidad = nivel
+    try:
+        if _cv2 is None:
+            import cv2
+            cv2.setNumThreads(1)
+            _cv2 = cv2
+        import numpy as np
+        img = _cv2.imdecode(np.frombuffer(jpg, np.uint8), _cv2.IMREAD_COLOR)
+        if img is None:
+            return None
+        if ancho and img.shape[1] > ancho:
+            img = _cv2.resize(img, (ancho, round(img.shape[0] * ancho / img.shape[1])), interpolation=_cv2.INTER_AREA)
+        texto = f"{fps:.0f} fps" + (f" · {img.shape[1]}px" if ancho else "")
+        escala = 0.4 if img.shape[1] >= 360 else 0.33
+        y = img.shape[0] - 6
+        _cv2.putText(img, texto, (6, y), _cv2.FONT_HERSHEY_SIMPLEX, escala, (0, 0, 0), 3, _cv2.LINE_AA)
+        _cv2.putText(img, texto, (6, y), _cv2.FONT_HERSHEY_SIMPLEX, escala, (255, 255, 255), 1, _cv2.LINE_AA)
+        ok, salida = _cv2.imencode(".jpg", img, [_cv2.IMWRITE_JPEG_QUALITY, calidad or 75])
+        return salida.tobytes() if ok else None
+    except Exception:          # sin OpenCV o un cuadro roto: va tal cual
+        return None
+
+
 def pocos_cuadros_en_cola(conexion):
     """Video (MJPEG): búfer de envío chico. Por una WiFi lenta el sistema juntaba segundos de cuadros
     viejos; con poco búfer la escritura espera y el siguiente cuadro que sale es el más nuevo."""
@@ -231,6 +272,8 @@ class Manejador(BaseHTTPRequestHandler):
         if ruta == "/":
             with open(os.path.join(CONSOLA, "index.html"), "rb") as f:
                 return self._enviar(200, f.read(), extra={"Content-Security-Policy": CSP})
+        if ruta == "/api/camara.mjpg" and self._camara_rapida():
+            return self._mjpeg(VISTA_JPG, MIRANDO_CAMARA, "cámara")
         if ruta.startswith("/api/"):
             return self._proxy()
         if ruta.startswith("/sistema/"):
@@ -372,6 +415,38 @@ class Manejador(BaseHTTPRequestHandler):
 
     def _profundidad(self):
         """La profundidad de la cámara a color (MJPEG) mientras el navegador mire."""
+        self._mjpeg(PROFUNDIDAD, MIRANDO_PROFUNDIDAD, "profundidad")
+
+    @staticmethod
+    def _marcar(marca):
+        try:
+            with open(marca, "a"):
+                os.utime(marca)
+        except OSError:
+            pass
+
+    def _camara_rapida(self):
+        """True si el detector da vista.jpg (el video a 30 fps); si no, el video va por robot_web."""
+        self._marcar(MIRANDO_CAMARA)
+        limite = time.monotonic() + 1.5
+        while time.monotonic() < limite:
+            try:
+                if time.time() - os.path.getmtime(VISTA_JPG) < 0.5:
+                    return True
+            except OSError:
+                pass
+            time.sleep(0.05)
+        return False
+
+    def _en_cola(self):
+        """Bytes del video que el socket todavía no entregó al navegador."""
+        try:
+            return struct.unpack("i", fcntl.ioctl(self.connection.fileno(), termios.TIOCOUTQ, b"\0" * 4))[0]
+        except OSError:
+            return 0
+
+    def _mjpeg(self, archivo, marca, nombre):
+        """MJPEG con el cuadro más nuevo de `archivo`, al ritmo que aguante la red."""
         pocos_cuadros_en_cola(self.connection)
         self.send_response(200)
         self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=cuadro")
@@ -380,33 +455,53 @@ class Manejador(BaseHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True
         ultimo, quieto, t_marca = 0.0, time.monotonic(), 0.0
+        t0, enviados = time.monotonic(), 0
+        nivel, t_eval, n_eval, espero, holgado, fps = 1, time.monotonic(), 0, False, 0, 0.0
         try:
             while time.monotonic() - quieto < 30:        # 30 s sin cuadros nuevos: se corta
-                if time.time() - t_marca > 1.0:          # «alguien mira»: el detector la da a 30 fps
+                if time.time() - t_marca > 1.0:          # «alguien mira»: el detector lo da a 30 fps
                     t_marca = time.time()
-                    try:
-                        with open(MIRANDO_PROFUNDIDAD, "a"):
-                            os.utime(MIRANDO_PROFUNDIDAD)
-                    except OSError:
-                        pass
+                    self._marcar(marca)
                 try:
-                    mt = os.path.getmtime(PROFUNDIDAD)
+                    mt = os.path.getmtime(archivo)
                 except OSError:
                     mt = 0.0
-                if mt and mt != ultimo:
+                ahora = time.monotonic()
+                if ahora - t_eval >= 1.0:              # cada segundo: ¿la red alcanza?
+                    fps = n_eval / (ahora - t_eval)
+                    if fps < FPS_META and espero and nivel < len(NIVELES_VIDEO) - 1:
+                        nivel, holgado = nivel + 1, 0
+                    elif fps >= FPS_META - 2 and not espero:
+                        holgado += 1
+                        if holgado >= 3 and nivel > 0:
+                            nivel, holgado = nivel - 1, 0
+                    else:
+                        holgado = 0
+                    t_eval, n_eval, espero = ahora, 0, False
+                cola = self._en_cola()
+                if mt and mt != ultimo and cola >= COLA_MAX:
+                    espero = True                      # hay cuadro nuevo pero la red no lo deja salir
+                if mt and mt != ultimo and cola < COLA_MAX:
                     try:
-                        with open(PROFUNDIDAD, "rb") as f:
+                        with open(archivo, "rb") as f:
                             jpg = f.read()
                     except OSError:
                         jpg = b""
                     if jpg:
+                        jpg = adaptar_cuadro(jpg, NIVELES_VIDEO[nivel], fps) or jpg
+                        n_eval += 1
                         ultimo, quieto = mt, time.monotonic()
                         self.wfile.write(b"--cuadro\r\nContent-Type: image/jpeg\r\nContent-Length: " +
                                          str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
                         self.wfile.flush()
-                time.sleep(0.01)
+                        enviados += 1
+                time.sleep(0.005)
         except OSError:
             pass
+        dur = time.monotonic() - t0
+        if dur > 5:
+            log(f"Video ({nombre}) a {self.client_address[0]}: {enviados} cuadros en {dur:.0f} s "
+                f"({enviados / dur:.1f} fps)")
 
     def _sistema_post(self, que, cuerpo):
         try:
