@@ -55,11 +55,12 @@ MIRANDO_CAMARA = os.path.join(SHM, "mirando_camara")             # mientras algu
 COLA_MAX = 24 * 1024
 # Calidad adaptable: si la red no alcanza (pocos fps y cuadros esperando), se baja la calidad y luego
 # el tamaño para mantener los fps; con la red holgada se sube. (ancho, calidad JPEG); 0 = como viene.
-NIVELES_VIDEO = [(0, 0), (480, 55), (360, 55), (360, 40), (240, 55), (240, 35)]
+# Primero se baja la compresión, después el tamaño: se prefiere imagen nítida a ~15 fps antes que borrosa a 25.
+NIVELES_VIDEO = [(0, 0), (640, 70), (480, 70), (480, 55), (360, 55), (240, 50)]
 # Lo que dice la esquina del video en cada nivel (palabras, no píxeles: «240px» confundía; solo ASCII).
-CALIDAD_VIDEO = ["calidad alta", "calidad alta", "calidad media - red lenta", "calidad media - red lenta",
-                 "calidad baja - red muy lenta", "calidad baja - red muy lenta"]
-FPS_META = 22
+CALIDAD_VIDEO = ["calidad maxima", "calidad alta", "calidad alta", "calidad media - red lenta",
+                 "calidad media - red lenta", "calidad baja - red muy lenta"]
+FPS_META = 12            # con menos y cuadros esperando, se baja un nivel (nítido antes que fluido)
 LIDAR = os.path.join(SHM, "lidar.json")              # puntos del LIDAR en vivo (vision/mapa_web.py)
 MAX_CUERPO_API = 65536       # la API de los motores acepta hasta esto
 OPERADOR_S = 20              # una sesión con pedidos en estos segundos cuenta como operador conectado
@@ -192,11 +193,11 @@ def adaptar_cuadro(jpg, nivel, fps, calidad_txt):
         if ancho and img.shape[1] > ancho:
             img = _cv2.resize(img, (ancho, round(img.shape[0] * ancho / img.shape[1])), interpolation=_cv2.INTER_AREA)
         texto = f"{fps:.0f} fps - {calidad_txt}"   # OpenCV solo dibuja ASCII
-        escala = 0.4 if img.shape[1] >= 360 else 0.33
+        escala = 0.5 if img.shape[1] >= 600 else 0.4 if img.shape[1] >= 360 else 0.33
         y = img.shape[0] - 6
         _cv2.putText(img, texto, (6, y), _cv2.FONT_HERSHEY_SIMPLEX, escala, (0, 0, 0), 3, _cv2.LINE_AA)
         _cv2.putText(img, texto, (6, y), _cv2.FONT_HERSHEY_SIMPLEX, escala, (255, 255, 255), 1, _cv2.LINE_AA)
-        ok, salida = _cv2.imencode(".jpg", img, [_cv2.IMWRITE_JPEG_QUALITY, calidad or 75])
+        ok, salida = _cv2.imencode(".jpg", img, [_cv2.IMWRITE_JPEG_QUALITY, calidad or 90])
         return salida.tobytes() if ok else None
     except Exception:          # sin OpenCV o un cuadro roto: va tal cual
         return None
@@ -459,7 +460,8 @@ class Manejador(BaseHTTPRequestHandler):
         self.close_connection = True
         ultimo, quieto, t_marca = 0.0, time.monotonic(), 0.0
         t0, enviados = time.monotonic(), 0
-        nivel, t_eval, n_eval, espero, holgado, fps = 1, time.monotonic(), 0, False, 0, 0.0
+        nivel, t_eval, n_eval, espero, holgado, fps = 1, time.monotonic(), 0, False, 0, 0.0   # arranca nítido (640)
+        cola_max = COLA_MAX              # hasta ~un cuadro sin entregar (un cuadro nítido pesa ~45 KB)
         try:
             while time.monotonic() - quieto < 30:        # 30 s sin cuadros nuevos: se corta
                 if time.time() - t_marca > 1.0:          # «alguien mira»: el detector lo da a 30 fps
@@ -474,17 +476,17 @@ class Manejador(BaseHTTPRequestHandler):
                     fps = n_eval / (ahora - t_eval)
                     if fps < FPS_META and espero and nivel < len(NIVELES_VIDEO) - 1:
                         nivel, holgado = nivel + 1, 0
-                    elif fps >= FPS_META - 2 and not espero:
+                    elif fps >= FPS_META and not espero:
                         holgado += 1
-                        if holgado >= 3 and nivel > 0:
+                        if holgado >= 2 and nivel > 0:
                             nivel, holgado = nivel - 1, 0
                     else:
                         holgado = 0
                     t_eval, n_eval, espero = ahora, 0, False
                 cola = self._en_cola()
-                if mt and mt != ultimo and cola >= COLA_MAX:
+                if mt and mt != ultimo and cola >= cola_max:
                     espero = True                      # hay cuadro nuevo pero la red no lo deja salir
-                if mt and mt != ultimo and cola < COLA_MAX:
+                if mt and mt != ultimo and cola < cola_max:
                     try:
                         with open(archivo, "rb") as f:
                             jpg = f.read()
@@ -493,6 +495,7 @@ class Manejador(BaseHTTPRequestHandler):
                     if jpg:
                         jpg = adaptar_cuadro(jpg, NIVELES_VIDEO[nivel], fps, CALIDAD_VIDEO[nivel]) or jpg
                         n_eval += 1
+                        cola_max = max(COLA_MAX, len(jpg))
                         ultimo, quieto = mt, time.monotonic()
                         self.wfile.write(b"--cuadro\r\nContent-Type: image/jpeg\r\nContent-Length: " +
                                          str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")

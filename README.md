@@ -104,7 +104,7 @@ Cambios del 9-dic-2026:
 
 ### Cómo se ajusta a la red
 
-La consola manda siempre el cuadro **más nuevo**, nunca uno atrasado. Si la red no alcanza, primero baja la nitidez de la imagen para no perder fluidez; cuando la red mejora, la vuelve a subir. Si el video se queda quieto 3 segundos, se reconecta solo.
+La consola manda siempre el cuadro **más nuevo**, nunca uno atrasado. La imagen sale **nítida y completa (640 × 480)** y solo se reduce si la red no la alcanza a entregar: primero se comprime un poco más y después se achica. Se prefiere una imagen nítida a ~12–15 cuadros por segundo antes que una borrosa a 25. Apenas la red mejora, la calidad vuelve a subir. Si el video se queda quieto 3 segundos, se reconecta solo.
 
 ### Cómo leer el video
 
@@ -112,10 +112,11 @@ En la esquina inferior izquierda del video aparece un mensaje:
 
 | Mensaje | Qué significa |
 |---|---|
-| `25 fps - calidad alta` | Todo bien: la imagen llega fluida y nítida |
+| `25 fps - calidad maxima` | La red alcanza: llega la imagen completa de la cámara (640 × 480), sin recortes |
+| `20 fps - calidad alta` | Buena: 640 × 480 o 480 × 360, algo más comprimida |
 | `25 fps - calidad media - red lenta` | La red está justa: la imagen se ve algo menos nítida para seguir fluida |
 | `25 fps - calidad baja - red muy lenta` | La red está muy mal: imagen más pequeña y borrosa, pero en tiempo real |
-| El número de fps baja de 15 | Ni con calidad baja alcanza la red: acercar el router o usar el PC por cable de red |
+| El número de fps baja de 10 | Ni con calidad baja alcanza la red: acercar el router o usar el PC por cable de red |
 
 **fps** = cuadros (imágenes) por segundo. Con 25 el movimiento se ve fluido; con menos de 10 se ve a saltos.
 

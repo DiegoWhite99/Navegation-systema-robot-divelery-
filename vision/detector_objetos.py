@@ -63,7 +63,8 @@ VISTA_JPG = os.path.join(os.path.dirname(VISTA), "vista.jpg")
 MIRANDO_CAMARA = os.path.join(os.path.dirname(VISTA), "mirando_camara")         # lo toca robot_web.py
 MIRANDO_PROFUNDIDAD = os.path.join(os.path.dirname(VISTA), "mirando_profundidad")  # lo toca panel_url.py
 MIRANDO_S = 3.0
-VIDEO_CALIDAD = 75
+VIDEO_CALIDAD = 88           # nítido: la consola lo baja solo si la red no alcanza
+VIDEO_TAM = (640, 480)       # la resolución de la cámara (vista.ppm del panel sigue en 480x360)
 CLIP_CUADROS = 4
 CLIP_INTERVALO_S = 1.5
 
@@ -474,15 +475,16 @@ class Detector(Node):
         img = imagen_a_bgr(msg)
         if img is None:
             return
-        img = cv2.resize(img, VISTA_TAM, interpolation=cv2.INTER_AREA)
-        w, h = VISTA_TAM
+        if (img.shape[1], img.shape[0]) != VIDEO_TAM:
+            img = cv2.resize(img, VIDEO_TAM, interpolation=cv2.INTER_AREA)
+        w, h = VIDEO_TAM
         for x1, y1, x2, y2, col, texto in self.cajas:
             a, b, c, d = int(x1 * w), int(y1 * h), int(x2 * w), int(y2 * h)
             cv2.rectangle(img, (a, b), (c, d), col, 2)
-            (tw, th), _ = cv2.getTextSize(texto, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
-            cv2.rectangle(img, (a, max(0, b - th - 6)), (a + tw + 6, b), col, -1)
-            cv2.putText(img, texto, (a + 3, max(th, b - 4)), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.45, (20, 20, 20), 1, cv2.LINE_AA)
+            (tw, th), _ = cv2.getTextSize(texto, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
+            cv2.rectangle(img, (a, max(0, b - th - 8)), (a + tw + 6, b), col, -1)
+            cv2.putText(img, texto, (a + 3, max(th, b - 5)), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.55, (20, 20, 20), 1, cv2.LINE_AA)
         ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, VIDEO_CALIDAD])
         if ok:
             self._escribir(VISTA_JPG, jpg.tobytes())
