@@ -25,6 +25,7 @@
   <nav class="menu" id="menu">
     <a href="#cockpit" data-pg="cockpit"><svg class="ic"><use href="#i-cockpit"/></svg><span>Cockpit</span></a>
     <a href="#mapas" data-pg="mapas"><svg class="ic"><use href="#i-mapa"/></svg><span>Mapas</span></a>
+    <a href="#asistente" data-pg="asistente"><svg class="ic"><use href="#i-chat"/></svg><span>Asistente</span></a>
     <a href="#salud" data-pg="salud"><svg class="ic"><use href="#i-salud"/></svg><span>Salud</span></a>
     <a href="#calibrar" data-pg="calibrar"><svg class="ic"><use href="#i-calibrar"/></svg><span>Calibrar</span></a>
     <a href="#ajustes" data-pg="ajustes"><svg class="ic"><use href="#i-ajustes"/></svg><span>Ajustes</span></a>
@@ -318,6 +319,45 @@
 </section>
 
 <!-- ============================================================ AJUSTES -->
+<section class="pagina" id="pg-asistente">
+  <div class="titulo-pg"><div><h1>Asistente</h1><p>Cosmos mira la cámara y te dice qué ve. Solo informa: no mueve el robot.</p></div></div>
+  <div class="grilla-asistente">
+    <div class="columna">
+      <div class="tarjeta">
+        <div class="t-cab"><h3><svg class="ic"><use href="#i-chat"/></svg>Cosmos</h3><span class="etiqueta" id="asFase">—</span></div>
+        <p class="ayuda" id="asTexto">Cosmos Reason 2 (2B) en la GPU de la Orin.</p>
+        <dl class="pares">
+          <dt>Memoria libre</dt><dd id="asRam">—</dd>
+          <dt>Cámara</dt><dd id="asCam">—</dd>
+          <dt>Se apaga solo</dt><dd id="asApaga">—</dd>
+        </dl>
+        <div class="botones"><button class="btn primario" id="bAsEncender"><svg class="ic"><use href="#i-play"/></svg><span>Encender Cosmos</span></button></div>
+        <p class="nota">Ocupa ~2.7 GB de RAM: se enciende cuando lo pides y se apaga solo tras 5 minutos sin preguntas, o al empezar un mapeo.</p>
+      </div>
+      <div class="tarjeta">
+        <div class="t-cab"><h3><svg class="ic"><use href="#i-camara"/></svg>Lo que ve</h3></div>
+        <div class="as-video"><img id="asVideo" alt="" hidden>
+          <div class="vacio" id="asSinCam"><svg class="ic grande"><use href="#i-camara"/></svg><p>La cámara está apagada.</p>
+            <button class="btn" id="bAsCam">Encender cámara</button></div></div>
+      </div>
+    </div>
+    <div class="tarjeta as-chat">
+      <div class="t-cab"><h3><svg class="ic"><use href="#i-chat"/></svg>Conversación</h3><button class="btn" id="bAsLimpiar">Limpiar</button></div>
+      <div class="as-mensajes" id="asMensajes" aria-live="polite"><div class="vacio-txt">Pregúntale qué ve. Por ejemplo: «¿Está libre el paso al frente?»</div></div>
+      <div class="as-rapidas" id="asRapidas">
+        <button class="btn" data-p="¿Qué ves frente al robot?">¿Qué ves?</button>
+        <button class="btn" data-p="¿Está libre el paso al frente? ¿Hay obstáculos en el camino del robot?">¿Paso libre?</button>
+        <button class="btn" data-p="¿Hay personas cerca? ¿Dónde están y a qué distancia?">¿Hay personas?</button>
+        <button class="btn" data-p="¿Ves alguna puerta, escritorio u oficina que sirva como destino de entrega?">¿Destinos?</button>
+      </div>
+      <form class="fila-form" id="fAsistente" autocomplete="off">
+        <input class="campo" id="asPregunta" maxlength="500" placeholder="Escribe tu pregunta…">
+        <button class="btn primario" id="bAsEnviar" type="submit"><svg class="ic"><use href="#i-enviar"/></svg><span>Preguntar</span></button>
+      </form>
+    </div>
+  </div>
+</section>
+
 <section class="pagina" id="pg-ajustes">
   <div class="titulo-pg"><div><h1>Ajustes</h1><p>Nombre, apariencia, manejo y seguridad de la consola.</p></div></div>
   <div class="grilla-ajustes">
@@ -368,6 +408,7 @@
 <script src="/consola/mapas.js"></script>
 <script src="/consola/salud.js"></script>
 <script src="/consola/calibrar.js"></script>
+<script src="/consola/asistente.js"></script>
 <script src="/consola/ajustes.js"></script>
 </body>
 </html>

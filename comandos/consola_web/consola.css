@@ -352,6 +352,22 @@ html[data-tema="oscuro"] .insignia.d3{background:#0c2a3d;color:#7dd3fc}
 
 /* ---------------------------------------------------------------- ajustes */
 .grilla-ajustes{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:14px;align-items:start}
+/* Asistente (Cosmos) */
+.grilla-asistente{display:grid;grid-template-columns:minmax(300px,420px) minmax(0,1fr);gap:14px;align-items:start}
+.grilla-asistente .columna{display:flex;flex-direction:column;gap:14px}
+.as-video{position:relative;aspect-ratio:4/3;border-radius:12px;overflow:hidden;background:#1c1a26}
+.as-video img{width:100%;height:100%;object-fit:contain;display:block}
+.as-video .vacio{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#a8a3bd}
+.as-chat{display:flex;flex-direction:column;min-height:560px}
+.as-mensajes{flex:1;overflow-y:auto;max-height:52vh;min-height:300px;display:flex;flex-direction:column;gap:10px;padding:4px 2px 12px}
+.as-msg{max-width:85%;padding:10px 13px;border-radius:14px;line-height:1.45;white-space:pre-wrap;word-wrap:break-word}
+.as-msg.yo{align-self:flex-end;background:var(--acento);color:#fff;border-bottom-right-radius:4px}
+.as-msg.bot{align-self:flex-start;background:var(--fondo);border:1px solid var(--linea);border-bottom-left-radius:4px}
+.as-msg.bot small{display:block;font-size:11px;color:var(--tenue);margin-bottom:3px;font-weight:650}
+.as-msg.sistema{align-self:center;background:var(--aviso-fondo);color:var(--aviso);font-size:12.5px;max-width:95%}
+.as-rapidas{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
+.as-rapidas .btn{font-size:12.5px;padding:6px 10px;height:auto}
+#fAsistente .campo{flex:1}
 .muestras{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .muestras button{width:32px;height:32px;border-radius:10px;border:2px solid transparent;cursor:pointer;box-shadow:inset 0 0 0 1px rgb(0 0 0/.08)}
 .muestras button.on{border-color:var(--texto);transform:scale(1.08)}
@@ -403,7 +419,7 @@ html[data-tema="oscuro"] .insignia.d3{background:#0c2a3d;color:#7dd3fc}
   .vivo{height:auto}
   .controles{grid-template-columns:1fr 1fr}
   .cockpit{grid-template-areas:"controles" "vivo" "info"}
-  .grilla-salud,.grilla-ajustes{grid-template-columns:1fr}
+  .grilla-salud,.grilla-ajustes,.grilla-asistente{grid-template-columns:1fr}
   .numeros{grid-template-columns:1fr 1fr}
   .revision .i{grid-template-columns:14px 1fr}
   .revision .i .d{grid-column:2}

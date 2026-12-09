@@ -31,6 +31,7 @@ from urllib.parse import parse_qs
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, AQUI)
+import asistente  # noqa: E402
 import consola_sistema  # noqa: E402
 
 WEB = os.path.join(AQUI, "panel_url_web")
@@ -399,6 +400,8 @@ class Manejador(BaseHTTPRequestHandler):
             return self._json(dict(consola_sistema.ajustes(), operadores=operadores(), profundidad_s=edad_prof))
         if que == "profundidad.mjpg":
             return self._profundidad()
+        if que == "asistente":
+            return self._json(asistente.estado())
         if que == "lidar":
             try:
                 with open(LIDAR, encoding="utf-8") as f:
@@ -509,6 +512,22 @@ class Manejador(BaseHTTPRequestHandler):
             log(f"Video ({nombre}) a {self.client_address[0]}: {enviados} cuadros en {dur:.0f} s "
                 f"({enviados / dur:.1f} fps)")
 
+    def _respuesta_por_trozos(self, trozos):
+        """Texto que va llegando (la respuesta de Cosmos palabra a palabra): sin largo, hasta cerrar."""
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            for trozo in trozos:
+                self.wfile.write(trozo.encode("utf-8"))
+                self.wfile.flush()
+        except OSError:
+            pass
+
     def _sistema_post(self, que, cuerpo):
         try:
             datos = json.loads(cuerpo or "{}")
@@ -516,6 +535,16 @@ class Manejador(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             return self._json({"ok": False, "error": "Datos inválidos."}, 400)
+        if que in ("asistente/encender", "asistente/apagar"):
+            ok, texto = (asistente.encender if que.endswith("encender") else asistente.apagar)()
+            if ok:
+                log(f"Asistente: {texto} (desde {self.client_address[0]}).")
+            return self._json({"ok": ok, "texto" if ok else "error": texto, "estado": asistente.estado()})
+        if que == "asistente/preguntar":
+            pregunta = str(datos.get("pregunta", "")).strip()[:500]
+            if not pregunta:
+                return self._json({"ok": False, "error": "Escribe una pregunta."})
+            return self._respuesta_por_trozos(asistente.preguntar(pregunta, datos.get("historial")))
         if que == "ajustes":
             try:
                 return self._json({"ok": True, "ajustes": consola_sistema.guardar_ajustes(datos)})
@@ -566,6 +595,7 @@ def main():
     modo = "SIN pedir clave (PANEL_URL_CLAVE=no)" if sin_clave() else \
         ("con clave" if hay_clave() else "SIN clave creada")
     log(f"Consola en el puerto {puerto} ({modo}).")
+    threading.Thread(target=asistente.vigilar, daemon=True).start()   # apaga Cosmos si nadie lo usa
     servidor.serve_forever()
 
 
