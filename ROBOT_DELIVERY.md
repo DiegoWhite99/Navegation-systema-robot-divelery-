@@ -1,6 +1,6 @@
 # Robot Delivery — comandos y estado
 
-_Actualizado: 4 de diciembre de 2026 (noche)_
+_Actualizado: 9 de diciembre de 2026_
 
 ## Cómo se entra: la consola por URL
 Una consola web profesional (al estilo de BotBrain, hecha sobre lo nuestro: en español, local, sin nube), en el navegador del PC o del celular, con clave:
@@ -105,8 +105,24 @@ No cuenta el driver de cada sensor (el de la cámara pesa más que el del LIDAR)
 - Esquema de cables de la ESP32: `esp32/CONEXION.md`. **Los Hall a 3.3 V máximo.**
 - **LIDAR:** se reconoce por su adaptador USB (chip CP2102), no por `/dev/ttyUSB0`: el cable de la ESP32 (chip CH341) también aparece como `/dev/ttyUSB0`, y abrirlo como si fuera el LIDAR puede reiniciar la placa. El mapeo 2D, el panel y `calibration` ya lo buscan así; si no está, dicen «LIDAR no conectado».
 
-## Estado de las fases
-| Fase | Estado |
+## Plan al proyecto final (F0–F7)
+Meta: un robot que entregue solo en **un piso de la universidad**, con el hardware que ya hay (sin compras). Sale de comparar el proyecto con «Félix» (documento «Proyecto Robot de Servicio», 9-dic-2026): Félix navega solo porque tiene odometría de ruedas, localización en un mapa guardado y Nav2, y eso es lo que nos falta. Análisis completo, riesgos y lo que no se puede sin comprar: informe **«Robot Delivery: viabilidad frente a Félix y plan por fases»** (https://claude.ai/artifact/8ERGRoNpusKuwYUnpoj7t3). Cada fase empieza cuando la anterior cumple su criterio de salida.
+
+| Fase | Qué se hace | Sale cuando | Estado |
+|---|---|---|---|
+| **F0 · Base física confiable** | Hall (cables IO8-10 / IO11-13, GND común, ≤ 3.3 V), MPU6050 (IO1/IO2), medidas del robot en Calibrar, ruedas en el aire | `calibration` todo en verde, prueba de ruedas sin fallas y `prueba_enlace 30` ✓ | 🟡 En curso: enlace ✓; Hall e IMU sin respuesta |
+| **F1 · Velocidad y odometría** | Orden `VEL <mm/s> <mrad/s>` en el firmware (PID con los Hall) y en `esp32_puente.py`; `/odom` + TF desde `STATUS`; EKF con `robot_localization` (ruedas + IMU + `icp_odometry`) | 5 m en recta con < 5 % de error; giro de 360° con < 5° de error | ❌ Pendiente (antes «1. Odometría por ruedas») |
+| **F2 · Mapa del piso** | Mapa 2D del piso de la universidad (a mano o con Explorar) y puntos de entrega marcados en él | Mapa guardado con los cierres de lazo bien y ≥ 3 puntos marcados | ❌ Pendiente (mapeo 2D y Explorar ya hechos) |
+| **F3 · Localización** | AMCL (o slam_toolbox en modo localización) sobre el mapa guardado; guardián de posición que relocaliza si se pierde | Se ubica en < 30 s; error < 15 cm en una ruta | ❌ Pendiente (antes «3. Ubicarse en un mapa guardado») |
+| **F4 · Navegación con Nav2** | Puente `/cmd_vel` → `robot_web` con permiso propio (como `ControlAgente`); mapas de costo con LIDAR + profundidad; `nav2_collision_monitor`; primero en simulación | 10 de 10 viajes entre dos puntos sin choques, en simulación y en el robot | ❌ Pendiente (antes «4. Ir solo a un punto»; Nav2 ya está instalado) |
+| **F5 · Guardianes a bordo** | Parada si se pierde la ubicación o el enlace; obstáculos bajos con la profundidad; despacio cerca de personas (YOLO); «alto» por voz solo si hay micrófono | Cada guardián se prueba por separado y frena | ❌ Pendiente |
+| **F6 · Misión de entrega** | En la consola: escoger destino → ir → avisar por voz → esperar la confirmación → volver a la base; cola de pedidos | 3 entregas seguidas sin ayuda | ❌ Pendiente |
+| **F7 · Aceptación** | Prueba de 1 h en el piso con métricas (entregas, distancia, paradas, CPU y RAM) | Informe de métricas y README actualizado | ❌ Pendiente |
+
+Extra después de F6: órdenes a Cosmos («ve a Marca 1», antes fase 5). Sin compras no hay botón de emergencia físico, medidor de batería, segundo LIDAR ni micrófono: los cubren el E-STOP de la consola con el watchdog, tiempos de uso medidos, la cámara de profundidad y la consola.
+
+## Base construida (lo que ya está)
+| Pieza | Estado |
 |---|---|
 | Red, hotspot reforzado, `delivery`, `calibration` | ✅ Terminado y probado |
 | Optimización de memoria (Cosmos bajo demanda) | ✅ Probado: 0.1 → 1.7 GB libres |
@@ -118,16 +134,12 @@ No cuenta el driver de cada sensor (el de la cámara pesa más que el del LIDAR)
 | Mapeo 2D con el robot en movimiento (odometría con el LIDAR) | 🟡 Hecho y probado en simulación: antes el mapa 2D suponía el robot quieto (error de ~50 cm al moverse); ahora `icp_odometry` sigue el movimiento con el LIDAR y slam_toolbox quedó ajustado: error del mapa ~8–10 cm. Falta probarlo con el LIDAR de verdad |
 | Agente «Explorar solo» (LIDAR: si hay objeto se detiene y busca otro camino; si no, sigue) | 🟡 Hecho y probado en simulación: con giro en el sitio, 24 de 24 casos bien y sin choques ni roces (12 escenarios a 0.2 y 0.3 m/s: pasillo, persona que se cruza o se queda, callejón, hueco angosto, casa, casa explorando por fronteras, arranque junto al sofá, pared a 6 cm del costado, rincón pegado a la pared, ROTL/ROTR al revés…). Mide con el LIDAR cuánto gira y a qué velocidad, y con eso pide el espacio justo antes de cada giro; si gira al lado contrario del mandado, se detiene y avisa. **Exploración por fronteras**: con el mapa que va armando va a lo que falta por ver (cruza puertas hacia los cuartos que no conoce) y se detiene solo cuando no queda nada: en la casa de prueba de 10 × 8 m conoce el 95–100 % del piso y termina solo en 8–9 min (sin fronteras: 65–94 % y no termina nunca). Girando en arco (firmware viejo) tampoco choca, pero se atasca en 3 de 9, por eso EXPLORAR exige el firmware nuevo. De punta a punta con ROS de verdad (slam_toolbox), el servicio, la web y la ESP32 simulada: explora guiado por fronteras, se detiene con STOP/teclas/DETENER/sin latido y el mapa 2D se guarda (24 de 24); en dos cuartos unidos por una puerta cruza la puerta, mapea los dos y se detiene solo en ~2 min, con la guía en verde (12 de 12). Falta: firmware nuevo (giro en el sitio), reiniciar `robot-web`, instalar el servicio, medir el robot y probar con ruedas en el aire y luego en el piso |
 | Modo calibración (lógica en `calibracion.py`; su página era la de la app web archivada) | 🟡 Hecho y probado con la ESP32 simulada (ahora con firma): 68 de 68 (cada falla de montaje da su arreglo exacto, las medidas raras o con texto se rechazan sin tocar `robot.conf`, STOP o una tecla cortan la prueba y el motor frena en ~10 ms) y el recorrido en Chromium de verdad, 15 de 15. Falta: reiniciar `robot-web` y hacerlo con el robot |
-| 1. Odometría por ruedas | ❌ Pendiente (necesita fase 0 + distancia entre ruedas y diámetro) |
-| 3. Ubicarse en un mapa guardado | ❌ Pendiente |
-| 4. Ir solo a un punto (Nav2, solo cámara de profundidad) | ❌ Pendiente |
-| 5. Órdenes a Cosmos ("ve a Marca 1") | ❌ Pendiente |
 
-## Lo que falta de tu parte
-1. **Consola** (una vez, sin sudo): `~/Documents/ROS/comandos/instalar_panel_url.sh`. Instala la consola y el servicio de mapeo y muestra la clave (anótala). Desde ahí entras con `http://10.3.8.192:6080`. Si no vas a cargar el firmware enseguida (paso 2), reinicia el servicio de motores para que tome el código nuevo: `sudo systemctl restart robot-web`.
-2. **Firmware v3 por cable** (con las **ruedas en el aire**; el cable de la ESP32 está conectado): `cd ~/Documents/ROS/esp32 && ./cargar_esp32.sh`. Detiene y vuelve a encender `robot-web` con sudo, y así queda también el puente nuevo: órdenes firmadas, la API solo dentro de la Orin. Después desconecta el cable. Las próximas cargas, por WiFi: `./cargar_esp32.sh wifi`.
-3. **Comprobar**: `calibration` debe decir «ESP32 conectada en WiFi 10.3.8.x · firmware v3» y «órdenes firmadas». Luego `prueba_enlace 30` da el veredicto de la meta de menos de 1 s en WIFICUN_ADMIN.
-4. Revisar los Hall: batería de motores encendida, cables a IO8-10 / IO11-13, GND común, y medir su voltaje (máx 3.3 V).
-5. Distancia entre las ruedas, diámetro de la rueda y medidas del robot (`ROBOT_ANCHO`, `ROBOT_LARGO`, `ROBOT_ENTRE_RUEDAS`, `LIDAR_X`, `LIDAR_GIRO_GRADOS` en `robot.conf`; si no, el agente supone 50 × 55 cm con el LIDAR en el centro).
-6. Con la cámara conectada: en la consola, **Cámara** → **Profundidad**, y un mapeo con **Cámara 3D**. Contarme qué tal se ve y qué tan fluido va.
-7. Conectar el LIDAR y, con un mapeo 2D andando, `python3 ~/Documents/ROS/navegacion/medir_mapeo.py 60` para confirmar el consumo medido sin sensores.
+## Lo que falta de tu parte (F0)
+La consola, el firmware v3 y el enlace ya quedaron (ver «Base construida»). Lo que sigue es F0, con el robot en la mesa y las **ruedas en el aire**:
+1. Revisar los Hall: batería de motores encendida, cables a IO8-10 / IO11-13, GND común, y medir su voltaje (máx 3.3 V).
+2. Revisar el MPU6050 (I2C en IO1/IO2) hasta que `calibration` marque la IMU bien.
+3. Distancia entre las ruedas, diámetro de la rueda y medidas del robot (`ROBOT_ANCHO`, `ROBOT_LARGO`, `ROBOT_ENTRE_RUEDAS`, `LIDAR_X`, `LIDAR_GIRO_GRADOS`): en la consola, **Calibrar** → medidas (si no, el agente supone 50 × 55 cm con el LIDAR en el centro).
+4. En **Calibrar**, la prueba de ruedas (en el aire) y la del enlace; o `prueba_enlace 30`.
+5. Conectar el LIDAR y, con un mapeo 2D andando, `python3 ~/Documents/ROS/navegacion/medir_mapeo.py 60` para confirmar el consumo medido sin sensores.
+6. Revisar si el bafle Bluetooth tiene micrófono (para el «alto» por voz de F5) y si la batería de los motores llega a una entrada analógica de la ESP32 (para medirla sin comprar nada).

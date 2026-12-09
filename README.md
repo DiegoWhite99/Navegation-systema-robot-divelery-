@@ -238,24 +238,29 @@ Luego se entra desde el navegador a `http://IP-del-robot:6080`.
 
 ---
 
-## Estado de las fases
+## Plan por fases al proyecto final
 
-| Fase | Estado |
-|---|---|
-| Red, `delivery`, `calibration` | ✅ Terminado y probado |
-| Memoria (Cosmos bajo demanda: 0.1 → 1.7 GB libres) | ✅ Probado |
-| Enlace con la ESP32 (< 1 s) y firmware v3 con órdenes firmadas | 🟡 Cargado y medido ✓. Falta revisar la IMU y los Hall |
-| Consola web (Cockpit, Mapas, Salud, Calibrar, Ajustes) | 🟡 Instalada y en uso |
-| Mapeo 2D, 3D y Cámara + LIDAR desde la web | 🟡 Hecho; falta medir un mapeo 2D real |
-| Agente «Explorar solo» con fronteras | 🟡 Probado en simulación; falta en el robot |
-| Modo calibración | 🟡 Probado con la ESP32 simulada |
-| 0. Motores | 🟡 Firmware cargado; falta la señal de los Hall |
-| 1. Odometría por ruedas | ❌ Pendiente |
-| 3. Ubicarse en un mapa guardado | ❌ Pendiente |
-| 4. Ir solo a un punto (Nav2) | ❌ Pendiente |
-| 5. Órdenes por voz o texto a Cosmos («ve a Marca 1») | ❌ Pendiente |
+**Meta:** que el robot entregue solo en un piso de la universidad, con el hardware actual. El plan sale de compararlo con «Félix», un robot de servicio autónomo con ROS 2, Nav2, AMCL y slam_toolbox. Félix navega solo porque tiene odometría de ruedas, localización en un mapa guardado y Nav2: son las tres piezas que nos faltan. Lo demás ya está construido (ver las métricas de arriba).
 
-El detalle de cada fase está en [`ROBOT_DELIVERY.md`](ROBOT_DELIVERY.md).
+```mermaid
+flowchart LR
+    F0["F0 · Base física"] --> F1["F1 · Velocidad<br/>y odometría"] --> F2["F2 · Mapa<br/>del piso"] --> F3["F3 · Localización"]
+    F3 --> F4["F4 · Nav2"] --> F5["F5 · Guardianes"] --> F6["F6 · Misión<br/>de entrega"] --> F7["F7 · Aceptación"]
+    style F0 stroke-width:3px
+```
+
+| Fase | Qué se hace | Sale cuando | Estado |
+|---|---|---|---|
+| **F0 · Base física confiable** | Sensores Hall, IMU MPU6050, medidas del robot, prueba de ruedas en el aire | `calibration` todo en verde, ruedas sin fallas, `prueba_enlace 30` ✓ | 🟡 En curso: enlace ✓, faltan Hall e IMU |
+| **F1 · Velocidad y odometría** | Orden `VEL` (v, ω) en el firmware y el puente; `/odom` + TF; EKF con `robot_localization` | 5 m en recta con < 5 % de error; giro de 360° con < 5° | ❌ Pendiente |
+| **F2 · Mapa del piso** | Mapa 2D del piso (a mano o con Explorar) y puntos de entrega marcados | Mapa con los cierres de lazo bien y ≥ 3 puntos | ❌ Pendiente |
+| **F3 · Localización** | AMCL sobre el mapa guardado y guardián de posición | Se ubica en < 30 s; error < 15 cm en una ruta | ❌ Pendiente |
+| **F4 · Navegación con Nav2** | `/cmd_vel` → motores con permiso; mapas de costo LIDAR + profundidad; `collision_monitor` | 10 de 10 viajes sin choques (simulación y robot) | ❌ Pendiente |
+| **F5 · Guardianes a bordo** | Parada sin ubicación o sin enlace; obstáculos bajos con la profundidad; despacio cerca de personas | Cada guardián se prueba por separado y frena | ❌ Pendiente |
+| **F6 · Misión de entrega** | Destino desde la consola → ir → avisar por voz → confirmar → volver a la base | 3 entregas seguidas sin ayuda | ❌ Pendiente |
+| **F7 · Aceptación** | Prueba de 1 h en el piso con métricas | Informe de métricas publicado | ❌ Pendiente |
+
+Ya construido y usado dentro de F0–F2: red y enlace con la ESP32 (✅ < 1 s), consola web, mapeo 2D y 3D, agente Explorar y modo calibración. El detalle de cada pieza está en [`ROBOT_DELIVERY.md`](ROBOT_DELIVERY.md).
 
 ---
 
