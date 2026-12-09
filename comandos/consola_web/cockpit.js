@@ -14,6 +14,7 @@ const Mapeo = {
     if (!this.elegido || !this.tipo) this.tipo = c.mapeo_3d && (c.camara_conectada !== false || !c.lidar_conectado) ? '3d' : '2d';
     if (this.tipo !== '2d' && !c.mapeo_3d) this.tipo = '2d';
     if (this.tipo === 'fusion' && c.dueno !== 'servicio') this.tipo = '3d';
+    if (LIDAR_PROXIMAMENTE) this.tipo = '3d';          // sin LIDAR por ahora: solo la cámara
     return this.tipo;
   },
   pintarTipos(c) {
@@ -24,14 +25,18 @@ const Mapeo = {
       const t = b.dataset.tipo, cam = !c || c.camara_conectada !== false, lid = !c || c.lidar_conectado !== false;
       const conectado = t === '3d' ? cam : t === '2d' ? lid : cam && lid;
       b.hidden = t === '3d' ? !(c && c.mapeo_3d) : t === '2d' ? !!(c && c.panel && !servicio) : !(c && c.mapeo_3d && servicio);
-      b.disabled = !!ocupado;
+      const bloqueado = LIDAR_PROXIMAMENTE && t !== '3d';
+      if (bloqueado) b.hidden = false;                 // se ve, con candado: así se sabe que viene
+      b.disabled = !!ocupado || bloqueado;
+      b.classList.toggle('bloqueado', bloqueado);
       b.classList.toggle('on', t === actual);
       b.title = {
         '3d': cam ? 'Cámara de profundidad Astra Pro + RTAB-Map: mapa 3D con colores y objetos' : 'La cámara no está conectada',
         '2d': lid ? 'LIDAR + slam_toolbox: liviano, para Explorar solo' : 'El LIDAR no está conectado',
         fusion: conectado ? 'Los dos juntos: el LIDAR ubica al robot (no se pierde al girar) y ve 360°; la cámara pone el 3D a color y los objetos'
           : 'Necesita la cámara y el LIDAR conectados'}[t];
-      b.style.opacity = conectado ? '' : '.55';
+      b.style.opacity = conectado || bloqueado ? '' : '.55';
+      if (bloqueado) b.title = 'Próximamente: el robot va por ahora solo con la cámara (el LIDAR se suma más adelante)';
     }));
   },
   estado(c) {
@@ -119,7 +124,7 @@ RD.on('manejo', () => { Agente.mio = false; });
     $('fOrden').textContent = dir ? Manejo.NOMBRES[dir] : a && a.vivo ? 'explorando · ' + (Agente.ESTADOS[a.estado] || a.estado || '') : 'detenido';
     const cable = !!(m && m.transporte === 'cable');
     $('fEsp').textContent = !m ? 'sin servicio' : m.conectada
-      ? `conectados${cable ? ' por cable' : ''} · ${e && e.firmware ? 'v' + e.firmware : ''}${e && e.firma && !cable ? ' · firmadas' : ''}`
+      ? `conectados${cable ? ' por cable' : ''} · ${e && e.firmware ? 'v' + String(e.firmware).replace(/^v/, '') : ''}${e && e.firma && !cable ? ' · firmadas' : ''}`
       : cable ? 'sin conexión (cable)' : 'sin conexión';
     $('fEsp').style.color = m && m.conectada ? 'var(--ok)' : 'var(--mal)';
     $('fYaw').textContent = t.yawAct != null ? Math.round(t.yawAct) + '°' + (t.imuOk === false ? ' (sin IMU)' : '') : '—';
@@ -329,6 +334,17 @@ RD.on('manejo', () => { Agente.mio = false; });
       Agente.detener(); avisar('El agente no arrancó: mira la guía del mapeo.', 'mal');
     }
     const b = $('bExplorar');
+    if (LIDAR_PROXIMAMENTE && !vivo) {                 // Explorar solo necesita el LIDAR
+      b.className = 'mosaico bloqueado'; b.disabled = true;
+      b.title = 'Próximamente: Explorar solo necesita el LIDAR (el robot va por ahora solo con la cámara)';
+      $('vacioRadar').hidden = false;
+      $('icRadar').querySelector('use').setAttribute('href', '#i-candado');
+      $('vacioRadarTxt').innerHTML = '<b>LIDAR · Próximamente</b><br>Por ahora el robot ve solo con la cámara.';
+      $('radarInfo').textContent = 'próximamente';
+      const {g, w, h} = cajaDe($('cvRadar')); g.clearRect(0, 0, w, h);
+      return;
+    }
+    b.disabled = false; b.title = '';
     b.className = 'mosaico' + (vivo ? ' alto' : Agente.mio ? ' activo' : '');
     b.querySelector('span').textContent = vivo ? 'Detener' : Agente.mio ? 'Encendiendo…' : 'Explorar solo';
     b.querySelector('use').setAttribute('href', vivo ? '#i-cuadrado' : '#i-robot');

@@ -64,8 +64,8 @@
         <div class="t-cab"><h3><svg class="ic"><use href="#i-mapa"/></svg>Mapeo</h3><span class="etiqueta" id="eMapeo">—</span></div>
         <div class="segmento ancho tipos" id="tipoMapeo" title="Con qué sensor se hace el mapa">
           <button data-tipo="3d"><svg class="ic"><use href="#i-camara"/></svg>Cámara 3D</button>
-          <button data-tipo="2d"><svg class="ic"><use href="#i-radar"/></svg>LIDAR 2D</button>
-          <button data-tipo="fusion"><svg class="ic"><use href="#i-camara"/></svg>Cámara + LIDAR</button>
+          <button data-tipo="2d"><svg class="ic"><use href="#i-radar"/></svg>LIDAR 2D<span class="prox"><svg class="ic"><use href="#i-candado"/></svg>Próximamente</span></button>
+          <button data-tipo="fusion"><svg class="ic"><use href="#i-camara"/></svg>Cámara + LIDAR<span class="prox"><svg class="ic"><use href="#i-candado"/></svg>Próximamente</span></button>
         </div>
         <div class="fila-form">
           <input class="campo" id="zona" maxlength="40" placeholder="Nombre de la zona (opcional)" autocomplete="off">
@@ -114,7 +114,7 @@
         <div class="celda oscura" id="celdaRadar">
           <div class="celda-cab"><span><svg class="ic"><use href="#i-radar"/></svg>LIDAR</span><span class="dato" id="radarInfo"></span><button class="mini" data-max="celdaRadar" title="Agrandar"><svg class="ic"><use href="#i-maximizar"/></svg></button></div>
           <canvas id="cvRadar"></canvas>
-          <div class="vacio" id="vacioRadar"><svg class="ic grande"><use href="#i-radar"/></svg><p id="vacioRadarTxt">Los puntos del LIDAR se ven mientras el robot explora solo.</p></div>
+          <div class="vacio" id="vacioRadar"><svg class="ic grande" id="icRadar"><use href="#i-radar"/></svg><p id="vacioRadarTxt">Los puntos del LIDAR se ven mientras el robot explora solo.</p></div>
         </div>
         <div class="celda oscura ancha" id="celdaMapa">
           <div class="celda-cab"><span><svg class="ic"><use href="#i-mapa"/></svg>Mapa</span><span class="dato" id="mapaInfo"></span>
@@ -131,7 +131,7 @@
     <aside class="tarjeta controles">
       <div class="t-cab"><h3>Controles</h3></div>
       <button class="estop" id="bEstop" title="Frena el robot ya (barra espaciadora)">E-STOP</button>
-      <button class="mosaico" id="bExplorar"><svg class="ic"><use href="#i-robot"/></svg><span>Explorar solo</span></button>
+      <button class="mosaico" id="bExplorar"><svg class="ic"><use href="#i-robot"/></svg><span>Explorar solo</span><em class="prox"><svg class="ic"><use href="#i-candado"/></svg>Próximamente</em></button>
       <button class="mosaico" id="bMapear2"><svg class="ic"><use href="#i-mapa"/></svg><span>Mapear</span></button>
       <button class="mosaico" id="bCam2"><svg class="ic"><use href="#i-camara"/></svg><span>Cámara</span></button>
       <div class="manejo">
@@ -164,8 +164,8 @@
         <div class="t-cab"><h3><svg class="ic"><use href="#i-play"/></svg>Mapeo</h3><span class="etiqueta" id="eMapeo2">—</span></div>
         <div class="segmento ancho tipos" id="tipoMapeo2">
           <button data-tipo="3d"><svg class="ic"><use href="#i-camara"/></svg>Cámara 3D</button>
-          <button data-tipo="2d"><svg class="ic"><use href="#i-radar"/></svg>LIDAR 2D</button>
-          <button data-tipo="fusion"><svg class="ic"><use href="#i-camara"/></svg>Cámara + LIDAR</button>
+          <button data-tipo="2d"><svg class="ic"><use href="#i-radar"/></svg>LIDAR 2D<span class="prox"><svg class="ic"><use href="#i-candado"/></svg>Próximamente</span></button>
+          <button data-tipo="fusion"><svg class="ic"><use href="#i-camara"/></svg>Cámara + LIDAR<span class="prox"><svg class="ic"><use href="#i-candado"/></svg>Próximamente</span></button>
         </div>
         <button class="btn primario ancho" id="bMapear3"><svg class="ic"><use href="#i-play"/></svg><span>Empezar un mapa nuevo</span></button>
         <div class="guia" id="guiaMapeo2"></div>

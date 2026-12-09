@@ -127,6 +127,18 @@ main{padding:16px 18px 22px}
 .segmento button:hover{color:var(--texto)}
 .segmento button.on{background:var(--tarjeta);color:var(--acento);box-shadow:0 1px 3px rgb(28 24 48/.12)}
 .segmento button:disabled{opacity:.4;cursor:default}
+/* «Próximamente»: lo que usa el LIDAR mientras el robot va solo con la cámara (LIDAR_PROXIMAMENTE) */
+.prox{display:none;align-items:center;gap:3px;margin-left:6px;padding:1px 7px;border-radius:999px;font-size:10.5px;
+  font-weight:650;font-style:normal;background:var(--aviso-fondo);color:var(--aviso);white-space:nowrap}
+.prox .ic{width:11px!important;height:11px!important}
+.bloqueado .prox{display:inline-flex}
+.segmento button.bloqueado:disabled{opacity:.75;cursor:not-allowed}
+.mosaico.bloqueado{opacity:.7;cursor:not-allowed}
+.mosaico.bloqueado .prox{margin:4px 0 0}
+.segmento.tipos{align-items:stretch}
+.segmento.tipos button{height:auto;min-height:30px}
+.segmento.tipos button.bloqueado{flex-direction:column;justify-content:center;gap:2px;padding:4px 6px;line-height:1.15}
+.segmento.tipos button.bloqueado .prox{margin-left:0}
 .segmento.ancho{display:flex;margin-bottom:12px}
 .segmento.ancho button{flex:1;justify-content:center}
 .segmento.tipos button{flex:1 1 auto;min-width:0;padding:0 8px;white-space:nowrap}

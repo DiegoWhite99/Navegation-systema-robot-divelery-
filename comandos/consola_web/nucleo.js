@@ -90,6 +90,10 @@ function fijarHash(h) { if (location.hash !== h) history.replaceState(null, '', 
 addEventListener('hashchange', () => irA(location.hash));
 
 // ------------------------------------------------------------------ barra superior
+// El LIDAR todavía no está en el robot (prototipo solo con la cámara): lo que lo usa (mapeo 2D,
+// Cámara + LIDAR, Explorar solo y el cuadro LIDAR) se ve con candado y «Próximamente».
+// Cuando vuelva el LIDAR, poner false.
+const LIDAR_PROXIMAMENTE = true;
 const NIVEL_ENLACE = {ok: 'ok', lento: 'aviso', caido: 'mal'};
 // Lo que dice el enlace con la ESP32 en palabras (los ms van en el título del chip y en Salud).
 const FRASE_ENLACE = {ok: 'comunicación estable', lento: 'comunicación inestable', caido: 'sin comunicación'};

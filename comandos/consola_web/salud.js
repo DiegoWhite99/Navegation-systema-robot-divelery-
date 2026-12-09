@@ -51,11 +51,15 @@
     const se = ultima.sensores, m = RD.motores, t = (m && m.telemetria) || {};
     const filas = [
       ['camara', 'Cámara de profundidad (Astra Pro)', se.camara, se.camara ? 'conectada por USB' : 'no aparece en USB'],
-      ['radar', 'LIDAR (YDLIDAR X2)', se.lidar, se.lidar ? 'conectado · ' + se.lidar_puerto.split('/').pop() : 'no conectado (se reconoce por su adaptador CP2102)'],
+      LIDAR_PROXIMAMENTE && !se.lidar
+        ? ['candado', 'LIDAR (YDLIDAR X2) · próximamente', null, 'por ahora el robot va solo con la cámara']
+        : ['radar', 'LIDAR (YDLIDAR X2)', se.lidar, se.lidar ? 'conectado · ' + se.lidar_puerto.split('/').pop() : 'no conectado (se reconoce por su adaptador CP2102)'],
       ['chip', 'ESP32 (motores)', m && m.conectada, m ? (m.conectada ? m.puerto : m.error || 'sin conexión') : 'sin servicio de motores'],
       ['brujula', 'IMU (MPU6050)', t.imuOk, t.imuOk == null ? 'sin datos' : t.imuOk ? 'responde' : 'no responde'],
       ['rueda', 'Sensores Hall', t.okIzq && t.okDer, t.okIzq == null ? 'sin datos' : `izquierdo ${t.okIzq ? '✓' : '✗'} · derecho ${t.okDer ? '✓' : '✗'}`],
-      ['usb', 'Cable USB de la ESP32', null, se.cable_esp32 ? 'conectado (solo hace falta para cargar el firmware)' : 'desconectado'],
+      m && m.transporte === 'cable'
+        ? ['usb', 'Cable USB de la ESP32 (ADuM3160)', !!se.cable_esp32, se.cable_esp32 ? 'conectado: las órdenes a los motores van por él' : 'desconectado: los motores no reciben órdenes']
+        : ['usb', 'Cable USB de la ESP32', null, se.cable_esp32 ? 'conectado (las órdenes van por WiFi)' : 'desconectado'],
     ];
     $('sSensores').innerHTML = filas.map(([i, n, ok, d]) => `<div class="item"><span class="icono-item ${ok == null ? 'gris' : ok ? 'ok' : 'mal'}">${ic(i)}</span>
       <div class="n"><b>${esc(n)}</b><small>${esc(d)}</small></div></div>`).join('');
@@ -74,7 +78,7 @@
       <dt>Estado</dt><dd style="color:var(--${{ok: 'ok', lento: 'aviso', caido: 'mal'}[e.estado] || 'texto'})"><b>${{ok: 'Comunicación estable', lento: `Comunicación inestable · velocidad máx. ${e.vel_max} %`, caido: 'Sin comunicación · no se deja mover'}[e.estado] || e.estado}</b></dd>
       <dt>Conexión</dt><dd>${m.transporte === 'cable' ? 'cable USB aislado (ADuM3160)' : 'WiFi'}</dd>
       <dt>Dónde</dt><dd>${esc(m.puerto)}</dd>
-      <dt>Firmware</dt><dd>v${esc(e.firmware)}${e.mide_cada_orden ? '' : ' (mide con un STATUS a la vez)'}</dd>
+      <dt>Firmware</dt><dd>v${esc(String(e.firmware).replace(/^v/, ''))}${e.mide_cada_orden ? '' : ' (mide con un STATUS a la vez)'}</dd>
       <dt>Órdenes firmadas</dt><dd>${m.transporte === 'cable' ? 'no hace falta (cable)' : e.firma ? 'sí (HMAC-SHA256)' : 'no'}${e.firmas_malas ? ` · ${e.firmas_malas} con firma mala` : ''}</dd>
       ${e.rssi_dbm != null ? `<dt>Señal de la ESP32</dt><dd>${e.rssi_dbm} dBm · canal ${e.canal}</dd>` : ''}
       <dt>Mayor corte</dt><dd>${e.mayor_corte_ms ? Math.round(e.mayor_corte_ms) + ' ms' : '—'}</dd>
