@@ -334,9 +334,11 @@ RD.on('manejo', () => { Agente.mio = false; });
       Agente.detener(); avisar('El agente no arrancó: mira la guía del mapeo.', 'mal');
     }
     const b = $('bExplorar');
-    if (LIDAR_PROXIMAMENTE && !vivo) {                 // Explorar solo necesita el LIDAR
-      b.className = 'mosaico bloqueado'; b.disabled = true;
-      b.title = 'Próximamente: Explorar solo necesita el LIDAR (el robot va por ahora solo con la cámara)';
+    b.disabled = false; b.title = '';
+    b.className = 'mosaico' + (vivo ? ' alto' : Agente.mio ? ' activo' : '');
+    b.querySelector('span').textContent = vivo ? 'Detener' : Agente.mio ? 'Encendiendo…' : 'Explorar solo';
+    b.querySelector('use').setAttribute('href', vivo ? '#i-cuadrado' : '#i-robot');
+    if (LIDAR_PROXIMAMENTE && !vivo) {                 // el cuadro LIDAR: «Próximamente» (Explorar solo queda activo)
       $('vacioRadar').hidden = false;
       $('icRadar').querySelector('use').setAttribute('href', '#i-candado');
       $('vacioRadarTxt').innerHTML = '<b>LIDAR · Próximamente</b><br>Por ahora el robot ve solo con la cámara.';
@@ -344,10 +346,7 @@ RD.on('manejo', () => { Agente.mio = false; });
       const {g, w, h} = cajaDe($('cvRadar')); g.clearRect(0, 0, w, h);
       return;
     }
-    b.disabled = false; b.title = '';
-    b.className = 'mosaico' + (vivo ? ' alto' : Agente.mio ? ' activo' : '');
-    b.querySelector('span').textContent = vivo ? 'Detener' : Agente.mio ? 'Encendiendo…' : 'Explorar solo';
-    b.querySelector('use').setAttribute('href', vivo ? '#i-cuadrado' : '#i-robot');
+    $('icRadar').querySelector('use').setAttribute('href', '#i-radar');
     const fuente = vivo ? a : lidar;
     const hay = fuente && (fuente.puntos || []).length;
     $('vacioRadar').hidden = !!hay;
