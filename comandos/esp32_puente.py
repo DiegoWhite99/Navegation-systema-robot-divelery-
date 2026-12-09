@@ -58,6 +58,11 @@ except ImportError:
     serial = None
 
 HOMBRE_MUERTO_S = 0.35     # sin teclas por este tiempo -> STOP
+# Por cable, el UART entre la ESP32 y el chip USB (CH340): a 921600 un STATUS (~520 caracteres) tarda
+# ~6 ms; a 115200 tardaba ~45 ms. Si la placa no contesta a la primera velocidad (firmware de antes),
+# se prueba la siguiente. Por el USB nativo del ESP32-S3 la velocidad no importa.
+BAUDIOS_CABLE = (921600, 115200)
+CAMBIAR_BAUDIOS_S = 1.5    # sin una línea válida en ese tiempo: probar la otra velocidad
 PERIODO_ESTADO_S = 0.10    # STATUS a la ESP32: telemetría y medición del enlace (10 por segundo)
 ESPERA_RESPUESTA_S = 1.0   # una pregunta sin respuesta en este tiempo cuenta como perdida
 ENLACE_LENTO_S = 0.30      # sin oír a la ESP32 este tiempo -> enlace lento
@@ -112,7 +117,7 @@ def _ms(segundos):
 
 
 class PuenteESP32:
-    def __init__(self, puerto="auto", baudios=115200, transporte="wifi", esp_ip="",
+    def __init__(self, puerto="auto", baudios=BAUDIOS_CABLE[0], transporte="wifi", esp_ip="",
                  difusion=None, clave=""):
         self.transporte = (transporte or "wifi").lower()
         if self.transporte == "usb":
@@ -215,6 +220,7 @@ class PuenteESP32:
             ser.open()
             self.ser = ser
             self.puerto, self.error = p, ""
+            self.t_abierto, self.linea_buena = time.monotonic(), False
             time.sleep(0.1)
             self.ser.reset_input_buffer()
             self._evento(f"ESP32 por cable en {p}")
@@ -362,12 +368,25 @@ class PuenteESP32:
                     datos = self.ser.read(4096) if listos else b""
                     if listos and not datos:
                         raise OSError("el cable se desconectó")
-                    if datos:
-                        self._oido(time.monotonic())
                     buf += datos
                     while b"\n" in buf:
                         linea, buf = buf.split(b"\n", 1)
-                        self._procesar(linea.decode(errors="replace").strip())
+                        linea = linea.decode(errors="replace").strip()
+                        # a otra velocidad llega basura: solo una línea que entiende cuenta como oída
+                        if linea.startswith(("{", "OK", "PONG", "READY", "EV", "ERR")):
+                            if not self.linea_buena:
+                                self.baudios = self.ser.baudrate   # al reconectar, abre a la que sirvió
+                            self.linea_buena = True
+                            self._oido(time.monotonic())
+                            self._procesar(linea)
+                    if len(buf) > 8192:
+                        buf = b""
+                    if not self.linea_buena and time.monotonic() - self.t_abierto > CAMBIAR_BAUDIOS_S:
+                        otra = BAUDIOS_CABLE[(BAUDIOS_CABLE.index(self.ser.baudrate) + 1) % len(BAUDIOS_CABLE)
+                                             if self.ser.baudrate in BAUDIOS_CABLE else 0]
+                        self.ser.baudrate = otra      # sin cerrar el puerto: no mueve DTR/RTS
+                        self.t_abierto, buf = time.monotonic(), b""
+                        self._evento(f"La ESP32 no contesta: pruebo el cable a {otra} baudios")
             except (OSError, ValueError, TypeError) as e:
                 if self.ser is not None:
                     self._cerrar_usb(f"se perdió la conexión con la ESP32 ({e})")

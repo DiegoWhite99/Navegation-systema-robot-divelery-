@@ -367,6 +367,34 @@ RD.on('manejo', () => { Agente.mio = false; });
     $('bCam2').classList.toggle('activo', !!c.viva);
   }
   const urlCam = () => (modoCam === 'prof' ? '/sistema/profundidad.mjpg?t=' : '/api/camara.mjpg?t=') + Date.now();
+  // Video congelado: si el servicio se reinicia o la conexión se corta, el <img> se queda en el último
+  // cuadro sin avisar. Cada segundo se compara una miniatura del cuadro; 3 s igual (o sin imagen) → reconectar.
+  const vigia = {lienzo: document.createElement('canvas'), firma: null, igual: 0};
+  vigia.lienzo.width = 32; vigia.lienzo.height = 24;
+  function reconectarVideo(motivo) {
+    const v = $('video'); vigia.firma = null; vigia.igual = 0;
+    v.src = ''; v.src = urlCam();
+    console.info('Video reconectado:', motivo);
+  }
+  setInterval(() => {
+    const v = $('video');
+    if (RD.pagina !== 'cockpit' || document.hidden || !camViva || v.hidden) { vigia.igual = 0; return; }
+    let firma = '';
+    try {
+      if (v.naturalWidth) {
+        const cx = vigia.lienzo.getContext('2d', {willReadFrequently: true});
+        cx.drawImage(v, 0, 0, 32, 24);
+        const d = cx.getImageData(0, 0, 32, 24).data;
+        let a = 0, b = 0;
+        for (let i = 0; i < d.length; i += 4) { a = (a + d[i] + d[i + 1] * 3 + d[i + 2] * 7) % 1000003; b = (b * 31 + d[i + 1]) % 1000003; }
+        firma = a + ':' + b;
+      }
+    } catch (e) { firma = ''; }
+    vigia.igual = firma && firma === vigia.firma ? vigia.igual + 1 : firma ? 0 : vigia.igual + 1;
+    vigia.firma = firma || vigia.firma;
+    if (vigia.igual >= 3) reconectarVideo('3 s sin cuadros nuevos');
+  }, 1000);
+  $('video').addEventListener('error', () => { if (camViva) setTimeout(() => camViva && reconectarVideo('error'), 1000); });
   $$('#modoCam [data-cam]').forEach(b => b.addEventListener('click', () => {
     modoCam = b.dataset.cam;
     $$('#modoCam [data-cam]').forEach(x => x.classList.toggle('on', x === b));

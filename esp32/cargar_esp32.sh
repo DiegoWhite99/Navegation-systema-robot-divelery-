@@ -1,7 +1,9 @@
 #!/bin/bash
-# Compila robot_motores y lo carga a la ESP32-S3. La ESP32 TRABAJA SIEMPRE POR WIFI; el cable es solo
-# para cargar el firmware la primera vez (o si la carga por WiFi falla).
-#   cargar_esp32.sh             compila y carga por cable USB (para robot-web con sudo mientras carga)
+# Compila robot_motores y lo carga a la ESP32-S3. Desde el 2026-12-09 la ESP32 TRABAJA POR CABLE USB
+# (aislado con ADuM3160, ESP_TRANSPORTE=cable en robot.conf): el cable se queda conectado. La WiFi de
+# la placa solo sirve para la carga por OTA.
+#   cargar_esp32.sh             compila, carga por el cable USB (para robot-web con sudo mientras carga)
+#                               y al final verifica la comunicación por cable (transporte, firmware, enlace)
 #   cargar_esp32.sh wifi [IP]   compila y carga por WiFi (OTA, puerto 3232): sin cable y sin sudo.
 #                               Necesita el firmware v2 o v3 ya cargado y el robot DETENIDO: en movimiento
 #                               la ESP32 no atiende la carga.
@@ -100,5 +102,35 @@ echo "Parando el servidor web para liberar el puerto ($PUERTO)…"
 sudo systemctl stop robot-web
 arduino-cli upload --fqbn "$FQBN" -p "$PUERTO" --input-dir "$SALIDA" "$DIR" && ok=1
 sudo systemctl start robot-web
-[ -n "$ok" ] && echo "✓ Firmware cargado. Desconecta el cable (la ESP32 trabaja por WiFi), revisa con calibration y mide: prueba_enlace 30" \
-  || { echo "✗ Falló la carga. Prueba: mantén BOOT, pulsa RESET, suelta BOOT y repite."; exit 1; }
+[ -n "$ok" ] || { echo "✗ Falló la carga. Prueba: mantén BOOT, pulsa RESET, suelta BOOT y repite."; exit 1; }
+echo "✓ Firmware cargado. NO desconectes el cable: la ESP32 trabaja por él."
+[ "${ESP_TRANSPORTE:-wifi}" = cable ] || echo "⚠ robot.conf dice ESP_TRANSPORTE=${ESP_TRANSPORTE:-wifi}: para trabajar por cable debe decir ESP_TRANSPORTE=cable."
+echo "Verificando la comunicación por cable (hasta 20 s)…"
+for i in $(seq 1 20); do
+  sleep 1
+  R="$(curl -s --max-time 2 "$WEB/api/motores")"
+  python3 - "$R" "$i" <<'PY' && exit 0
+import json, sys
+try:
+    d = json.loads(sys.argv[1])
+except ValueError:
+    sys.exit(1)
+e, t = d.get("enlace") or {}, d.get("telemetria") or {}
+listo = d.get("conectada") and d.get("transporte") == "cable" and t.get("tr") == "cable" \
+    and e.get("estado") == "ok" and (e.get("respuestas") or 0) >= 20
+if not listo and int(sys.argv[2]) < 20:
+    sys.exit(1)
+print(f"  Transporte:   {d.get('transporte')} ({d.get('puerto') or 'sin puerto'})")
+print(f"  La placa:     firmware {e.get('firmware') or '?'}, órdenes por {t.get('tr') or '?'}, modo {t.get('modo') or '?'}")
+print(f"  Ida y vuelta: mediana {e.get('p50_ms')} ms, p95 {e.get('p95_ms')} ms, pérdida {e.get('perdida_pct')} % "
+      f"({e.get('respuestas')} respuestas)")
+if listo:
+    print("✓ Comunicación por cable estable.")
+    sys.exit(0)
+print("✗ La comunicación por cable no quedó bien: " + (d.get("error") or f"enlace {e.get('estado')}") +
+      ". Revisa el cable USB, el ADuM3160 y que robot.conf diga ESP_TRANSPORTE=cable; luego: calibration")
+sys.exit(2)
+PY
+  [ $? -eq 2 ] && exit 1
+done
+exit 1

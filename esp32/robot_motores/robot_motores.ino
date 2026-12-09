@@ -1133,7 +1133,9 @@ void setup() {
 
   // 2. Inicializar comunicación serie (USB nativo y UART0: sirve cualquiera de los dos USB-C) y calibrar MPU6050 con los motores ya asegurados en 0V
   Serial.begin(115200);
-  Serial0.begin(115200);
+  // UART hacia el chip USB (CH340) del cable: a 921600 un STATUS (~520 caracteres) tarda ~6 ms
+  // (a 115200 eran ~45 ms). El puente prueba 921600 y, si no hay respuesta, 115200.
+  Serial0.begin(921600);
   iniciarYCalibrarMPU6050();
 
   // 3. Configurar sensores Hall e interrupciones

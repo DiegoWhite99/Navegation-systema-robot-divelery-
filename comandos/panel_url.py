@@ -19,6 +19,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -155,6 +156,15 @@ def esc(texto):
     return (texto.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             .replace('"', "&quot;"))
 
+
+
+def pocos_cuadros_en_cola(conexion):
+    """Video (MJPEG): búfer de envío chico. Por una WiFi lenta el sistema juntaba segundos de cuadros
+    viejos; con poco búfer la escritura espera y el siguiente cuadro que sale es el más nuevo."""
+    try:
+        conexion.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 96 * 1024)
+    except OSError:
+        pass
 
 class Manejador(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -305,6 +315,7 @@ class Manejador(BaseHTTPRequestHandler):
                                "en la Orin, «start_robot»."}, 502)
         tipo = r.getheader("Content-Type") or "application/octet-stream"
         if tipo.startswith("multipart/"):
+            pocos_cuadros_en_cola(self.connection)
             self.send_response(r.status)
             self.send_header("Content-Type", tipo)
             self.send_header("Cache-Control", "no-store")
@@ -361,6 +372,7 @@ class Manejador(BaseHTTPRequestHandler):
 
     def _profundidad(self):
         """La profundidad de la cámara a color (MJPEG) mientras el navegador mire."""
+        pocos_cuadros_en_cola(self.connection)
         self.send_response(200)
         self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=cuadro")
         self.send_header("Cache-Control", "no-store")
