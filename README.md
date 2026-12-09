@@ -1,13 +1,13 @@
 # Robot Delivery · Sistema de navegación
 
-Robot de reparto autónomo sobre una **NVIDIA Jetson Orin Nano Super 8 GB** con **ROS 2 Jazzy**. Mapea en 2D con un LIDAR y en 3D con una cámara de profundidad, explora solo con un agente por fronteras y se maneja desde una **consola web local**. Los motores los mueve una **ESP32-S3** por WiFi, con órdenes firmadas.
+Robot de reparto autónomo sobre una **NVIDIA Jetson Orin Nano Super 8 GB** con **ROS 2 Jazzy**. Mapea en 2D con un LIDAR y en 3D con una cámara de profundidad, explora solo con un agente por fronteras y se maneja desde una **consola web local**. Los motores los mueve una **ESP32-S3** conectada **por cable USB con aislamiento galvánico (ADuM3160)**: el robot se mueve sin depender de la WiFi, que queda solo para mirar la consola y pararlo.
 
 | | |
 |---|---|
 | **Cómputo** | Jetson Orin Nano Super 8 GB · Ubuntu 24.04 (aarch64) · JetPack 7.2 · modo de energía 15 W |
 | **Software** | ROS 2 Jazzy · Python 3.12 · RTAB-Map · slam_toolbox · YOLO11n (ONNX en GPU) · CuPy (CUDA) |
 | **Sensores** | Cámara de profundidad Orbbec Astra Pro (mapa 3D) · LIDAR YDLIDAR X2/X2L (mapa 2D, 360°) |
-| **Motores** | ESP32-S3 · controladores BLDC ZS-X11H · sensores Hall · IMU · UDP por WiFi con firma HMAC-SHA256 |
+| **Motores** | ESP32-S3 · controladores BLDC ZS-X11H · sensores Hall · IMU · **cable USB aislado (ADuM3160) a 921600 baudios**; respaldo por WiFi (UDP con firma HMAC-SHA256) |
 | **Interfaz** | Consola web en el puerto 6080 (Cockpit, Mapas, Salud, Calibrar, Ajustes) · panel Tk por `ssh -Y` |
 
 ---
@@ -16,8 +16,10 @@ Robot de reparto autónomo sobre una **NVIDIA Jetson Orin Nano Super 8 GB** con 
 
 | Métrica | Valor | Cómo se midió |
 |---|---|---|
-| Enlace Orin ↔ ESP32, ida y vuelta | **mediana 35 ms · p95 149 ms · máx. 278 ms · 0 % de pérdida** | `prueba_enlace 30` en la WiFi del lugar (4-dic-2026) |
+| Enlace Orin ↔ ESP32 **por cable** (ADuM3160) | **mediana 9.2 ms · p95 9.7 ms · máx. 12.5 ms · 0 % de pérdida** | medición del puente, 589 respuestas (9-dic-2026) |
+| Enlace Orin ↔ ESP32 por WiFi (antes) | mediana 35 ms · p95 149 ms · máx. 278 ms · 0 % de pérdida | `prueba_enlace 30` en la WiFi del lugar (4-dic-2026) |
 | Meta del enlace | **< 1 s ✓** (enlace «ok» si p95 < 150 ms) | ídem |
+| Video en vivo de la cámara | **~25 fps** (la cámara da 25.6); con una red lenta simulada de 120 KB/s, **24.5 fps** | consola 6080, calidad adaptable (9-dic-2026) |
 | Costo de un mapeo 2D (LIDAR) | **0.49 GB de RAM · 52 % de CPU** (medio núcleo) | `medir_mapeo.py`, sin el driver del sensor |
 | Costo de un mapeo 3D (cámara) | **1.31 GB de RAM · 151 % de CPU** (1.5 núcleos) | ídem |
 | Error del mapa 2D con el robot en movimiento | **~50 cm → 8–10 cm** | simulación (`probar_mapeo2d.py`), odometría con `icp_odometry` |
@@ -45,6 +47,20 @@ El 3D gasta **2.7 veces la RAM y 2.9 veces la CPU** del 2D. Con 8 GB compartidos
 
 La causa era la búsqueda de la IMU: el firmware la reintentaba cada 2 s con pausas que bloqueaban el bucle ~750 ms y la cola UDP se desbordaba. Ahora la consulta es corta y se calibra una muestra por vuelta.
 
+### Enlace por cable: de 45 a 9 ms
+
+Por cable, la ESP32 y el chip USB (CH340) hablan por un puerto serie. A 115200 baudios cada `STATUS` (~520 caracteres de telemetría) tardaba **~45 ms** solo en transmitirse. A **921600 baudios** la ida y vuelta quedó en **9 ms** y casi sin variación (p95 9.7 ms). Si la placa tiene un firmware anterior, el puente vuelve solo a 115200.
+
+### Video en vivo: al ritmo de la red
+
+La cámara entrega ~25 fps, y el video de la consola ya no sale del ciclo de YOLO (5 Hz): un hilo aparte manda cada cuadro con los últimos recuadros dibujados. La WiFi del lugar dejaba pasar menos de 1 Mbps con ~300 ms de retardo, y el video de ~3.8 Mbps se atascaba. Por eso la consola:
+
+- manda **solo el cuadro más nuevo**, y cuando la red ya entregó el anterior (cola del socket, `TIOCOUTQ`): nunca se atrasa ni satura la WiFi;
+- **adapta la calidad y el tamaño** para mantener los fps, y los sube cuando la red mejora (los fps reales van en una esquina del video);
+- **reconecta sola** si el video queda congelado 3 s (por ejemplo, tras reiniciar un servicio).
+
+El mapeo no usa ese video: RTAB-Map toma la cámara completa (640×480, color y profundidad) dentro de la Orin, sin pasar por la red.
+
 ### Lo que cambió con cada mejora
 
 <picture>
@@ -63,8 +79,8 @@ La causa era la búsqueda de la IMU: el firmware la reintentaba cada 2 s con pau
 |---|---:|---|
 | Firma HMAC: C del firmware = Python | 199 | `python3 esp32/probar_firma.py` |
 | Calibración (ESP32 simulada con fallas de montaje) | 68 | `python3 comandos/probar_calibracion.py` |
-| Consola web (gateway: clave, sesión, proxy, origen…) | 41 | `python3 comandos/probar_panel_url.py` |
-| Puente Orin ↔ ESP32, con y sin firma | 36 | `python3 esp32/probar_puente.py` |
+| Consola web (gateway: clave, sesión, proxy, origen…) | 43 | `python3 comandos/probar_panel_url.py` |
+| Puente Orin ↔ ESP32: WiFi con y sin firma, y por cable | 44 | `python3 esp32/probar_puente.py` |
 | Mapeo 3D y Cámara + LIDAR | 28 | `python3 comandos/probar_mapeo3d.py` |
 | Explorar de punta a punta (ROS + servicio + web) | 24 | `python3 navegacion/probar_explorar.py` |
 | Agente en escenarios simulados | 24 | `python3 navegacion/probar_agente.py -j 4` |
@@ -118,7 +134,8 @@ flowchart LR
     MW --> SHM
     DET --> SHM
     AG -- "/api/manejar" --> WEB
-    WEB -- "UDP 4210<br/>órdenes firmadas" --> FW
+    WEB -- "cable USB aislado<br/>(ADuM3160) · 921600 baud" --> FW
+    WEB -. "respaldo: UDP 4210<br/>órdenes firmadas" .-> FW
     FW --> MOT
 ```
 
@@ -127,12 +144,12 @@ Los procesos se comunican por **archivos en `/dev/shm/panel_slam/`** (escritos c
 | Componente | Archivo | Qué hace |
 |---|---|---|
 | Consola web | `comandos/panel_url.py` + `comandos/consola_web/` | Entrada principal: clave PBKDF2, sesión de 12 h, revisa el origen de cada POST, hace de proxy a la API |
-| API de motores | `comandos/robot_web.py` + `comandos/esp32_puente.py` | Dueña del enlace con la ESP32; decide quién puede mover el robot (persona o agente) |
+| API de motores | `comandos/robot_web.py` + `comandos/esp32_puente.py` | Dueña del enlace con la ESP32 (por cable, o por WiFi de respaldo); decide quién puede mover el robot (persona o agente) |
 | Servicio de mapeo | `comandos/robot_mapeo.py` | Mapea en 2D, 3D o Cámara + LIDAR sin ventana; guarda el mapa y su calidad |
 | Panel Tk | `slam_control_panel.py` | Orquestador original con ventana (ASISTENTE con Cosmos, RViz) |
 | Visión | `vision/` | Detector YOLO, plano en vivo, vistas 3D en GPU, voz (Piper TTS) |
 | Navegación | `navegacion/` | Agente Explorar, planificador por fronteras, simulador del mundo y del LIDAR |
-| Firmware | `esp32/robot_motores/` | PID, Hall, IMU, watchdog, órdenes firmadas, carga por WiFi (OTA) |
+| Firmware | `esp32/robot_motores/` | PID, Hall, IMU, watchdog, órdenes por cable (o firmadas por WiFi), carga por USB u OTA |
 
 ---
 
@@ -151,14 +168,14 @@ sequenceDiagram
     loop cada 100 ms mientras se mantiene la tecla
         P->>C: POST /api/manejar
         C->>W: proxy
-        W->>E: CTRL FWD 35 s<n> f<firma>
+        W->>E: CTRL FWD 35 s<n> (por cable; por WiFi va firmada)
         E-->>W: STATUS con seq (mide la ida y vuelta)
     end
     P->>C: suelta la tecla / pierde el foco
     C->>W: POST /api/parar
     W->>E: STOP (se repite cada 50 ms hasta «OK STOP»)
     Note over W: Hombre muerto: 0.35 s sin órdenes → STOP
-    Note over E: Watchdog: 0.5 s sin órdenes → frena<br/>Sin WiFi → frena al instante<br/>Sin firma válida → ignora (salvo STOP)
+    Note over E: Watchdog: 0.5 s sin órdenes → frena<br/>Órdenes por WiFi: sin WiFi → frena al instante<br/>y sin firma válida → ignora (salvo STOP)
 ```
 
 | Estado del enlace | Condición | Qué hace el robot |
@@ -220,8 +237,9 @@ cd ~/Documents/ROS/ros2_ws && colcon build
 # Consola web y servicio de mapeo (una vez, sin sudo)
 ~/Documents/ROS/comandos/instalar_panel_url.sh
 
-# Firmware de la ESP32: la primera vez por cable, después por WiFi
-cd ~/Documents/ROS/esp32 && ./cargar_esp32.sh        # o: ./cargar_esp32.sh wifi
+# Firmware de la ESP32 por el cable USB (se queda conectado: el robot trabaja por él).
+# Al terminar verifica la comunicación por cable y dice «✓ Comunicación por cable estable».
+cd ~/Documents/ROS/esp32 && ./cargar_esp32.sh        # respaldo por WiFi (OTA): ./cargar_esp32.sh wifi
 ```
 
 Luego se entra desde el navegador a `http://IP-del-robot:6080`.
@@ -235,6 +253,22 @@ Luego se entra desde el navegador a `http://IP-del-robot:6080`.
 | `help_robot` | Lista todos los comandos |
 
 > ⚠️ Los motores se prueban siempre con las **ruedas en el aire** y a velocidad baja.
+
+---
+
+## Prototipo «salón 500 → 504»
+
+Primer objetivo antes de F1–F7: con el hardware de hoy y **solo la cámara**, el robot va del salón 500 al 504 del 5.º piso. Se le **enseña la ruta** una vez manejándolo con el mapeo 3D y después **la repite solo**, frenando ante lo que aparezca.
+
+| Etapa | Qué se hace | Estado |
+|---|---|---|
+| **A · Cable aislado** | Órdenes a la ESP32 por USB con ADuM3160; el firmware no frena por perder la WiFi si las órdenes van por cable; puente que se reconecta solo; consola con «comunicación estable · cable» | ✅ Hecho (9-dic): 9 ms de ida y vuelta, 0 % de pérdida |
+| **B · Solo cámara** | `/scan` desde la profundidad (CuPy), TF de la cámara, agente con campo de visión de 58° | ❌ Pendiente |
+| **C · Enseñar la ruta** | Mapeo 3D manejando y la ruta guardada cada 10 cm | ❌ Pendiente |
+| **D · Repetir la ruta** | Seguidor *pure pursuit* sobre RTAB-Map en modo localización, con guardianes a bordo | ❌ Pendiente |
+| **E · Repartir CPU y GPU** | Medir, pasar trabajo a la GPU con CuPy y fijar núcleos; sin salir del modo 15 W | ❌ Pendiente |
+
+También quedó resuelto: la cámara se enciende desde la consola, sin detectores duplicados, y el video en vivo va a ~25 fps.
 
 ---
 
@@ -260,7 +294,7 @@ flowchart LR
 | **F6 · Misión de entrega** | Destino desde la consola → ir → avisar por voz → confirmar → volver a la base | 3 entregas seguidas sin ayuda | ❌ Pendiente |
 | **F7 · Aceptación** | Prueba de 1 h en el piso con métricas | Informe de métricas publicado | ❌ Pendiente |
 
-Ya construido y usado dentro de F0–F2: red y enlace con la ESP32 (✅ < 1 s), consola web, mapeo 2D y 3D, agente Explorar y modo calibración. El detalle de cada pieza está en [`ROBOT_DELIVERY.md`](ROBOT_DELIVERY.md).
+Ya construido y usado dentro de F0–F2: enlace con la ESP32 por cable (✅ 9 ms), consola web, mapeo 2D y 3D, agente Explorar y modo calibración. El detalle de cada pieza está en [`ROBOT_DELIVERY.md`](ROBOT_DELIVERY.md).
 
 ---
 
