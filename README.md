@@ -51,32 +51,6 @@ La causa era la búsqueda de la IMU: el firmware la reintentaba cada 2 s con pau
 
 Por cable, la ESP32 y el chip USB (CH340) hablan por un puerto serie. A 115200 baudios cada `STATUS` (~520 caracteres de telemetría) tardaba **~45 ms** solo en transmitirse. A **921600 baudios** la ida y vuelta quedó en **9 ms** y casi sin variación (p95 9.7 ms). Si la placa tiene un firmware anterior, el puente vuelve solo a 115200.
 
-### Cámara: qué se arregló y cómo leer el video
-
-**Qué se arregló (9-dic-2026):**
-
-| Problema | Causa | Ahora |
-|---|---|---|
-| El botón «Encender cámara» no hacía nada | El servicio de mapeo no revisaba ese pedido si, al prender la Orin, aún no existía la carpeta de pedidos | La cámara enciende al primer clic |
-| A veces el detector se caía | Pedir la cámara dos veces seguidas lanzaba dos detectores que chocaban | Solo arranca uno |
-| El video iba a 5 cuadros por segundo | El video salía del mismo ciclo que el detector de objetos (YOLO, 5 veces por segundo) | El video va aparte, a **~25 cuadros por segundo** (lo máximo que da la cámara) |
-| El video se congelaba o se atrasaba | La WiFi del lugar deja pasar menos de 1 Mbps, y el video pedía ~3.8 Mbps | El video se ajusta a la red (ver abajo) |
-
-**Cómo se ajusta a la red:** la consola manda siempre el cuadro **más nuevo**, nunca uno atrasado. Si la red no alcanza, primero baja la nitidez de la imagen para no perder fluidez; cuando la red mejora, la vuelve a subir. Si el video se queda quieto 3 segundos, se reconecta solo.
-
-**Qué dice la esquina inferior izquierda del video:**
-
-| Mensaje | Qué significa |
-|---|---|
-| `25 fps - calidad alta` | Todo bien: la imagen llega fluida y nítida |
-| `25 fps - calidad media - red lenta` | La red está justa: la imagen se ve algo menos nítida para seguir fluida |
-| `25 fps - calidad baja - red muy lenta` | La red está muy mal: imagen más pequeña y borrosa, pero en tiempo real |
-| El número de fps baja de 15 | Ni con calidad baja alcanza la red: acercar el router o usar el PC por cable de red |
-
-**fps** = cuadros (imágenes) por segundo. Con 25 el movimiento se ve fluido; con menos de 10 se ve a saltos.
-
-**El mapeo no depende de esto.** La calidad que ves en la consola solo afecta lo que llega a tu PC. El mapa 3D (RTAB-Map) usa la cámara completa (color y profundidad, 640 × 480) dentro de la Orin, sin pasar por la WiFi.
-
 ### Lo que cambió con cada mejora
 
 <picture>
@@ -103,6 +77,51 @@ Por cable, la ESP32 y el chip USB (CH340) hablan por un puerto serie. A 115200 b
 | Consola en Chromium real | 21 | Chromium sin pantalla por DevTools |
 
 Las gráficas salen de `docs/graficos/generar_graficos.py`: si se vuelve a medir, se cambian los números ahí y se corre otra vez.
+
+---
+
+## Optimización de la cámara
+
+Cámara de profundidad **Orbbec Astra Pro**: imagen a color y distancia de cada punto. Se ve en vivo en la consola (Cockpit) y la usa el mapeo 3D.
+
+| | Antes | Ahora |
+|---|---|---|
+| Encender desde la consola | a veces no hacía nada | enciende al primer clic |
+| Video en vivo | 5 cuadros por segundo | **~25 cuadros por segundo** |
+| Con la WiFi lenta | se congelaba o se atrasaba | sigue fluido; baja la nitidez si hace falta |
+| Si un servicio se reinicia | el video quedaba congelado | se reconecta solo en 3 s |
+
+### Qué se arregló
+
+Cambios del 9-dic-2026:
+
+| Problema | Causa | Ahora |
+|---|---|---|
+| El botón «Encender cámara» no hacía nada | El servicio de mapeo no revisaba ese pedido si, al prender la Orin, aún no existía la carpeta de pedidos | La cámara enciende al primer clic |
+| A veces el detector se caía | Pedir la cámara dos veces seguidas lanzaba dos detectores que chocaban | Solo arranca uno |
+| El video iba a 5 cuadros por segundo | El video salía del mismo ciclo que el detector de objetos (YOLO, 5 veces por segundo) | El video va aparte, a **~25 cuadros por segundo** (lo máximo que da la cámara) |
+| El video se congelaba o se atrasaba | La WiFi del lugar deja pasar menos de 1 Mbps, y el video pedía ~3.8 Mbps | El video se ajusta a la red (ver abajo) |
+
+### Cómo se ajusta a la red
+
+La consola manda siempre el cuadro **más nuevo**, nunca uno atrasado. Si la red no alcanza, primero baja la nitidez de la imagen para no perder fluidez; cuando la red mejora, la vuelve a subir. Si el video se queda quieto 3 segundos, se reconecta solo.
+
+### Cómo leer el video
+
+En la esquina inferior izquierda del video aparece un mensaje:
+
+| Mensaje | Qué significa |
+|---|---|
+| `25 fps - calidad alta` | Todo bien: la imagen llega fluida y nítida |
+| `25 fps - calidad media - red lenta` | La red está justa: la imagen se ve algo menos nítida para seguir fluida |
+| `25 fps - calidad baja - red muy lenta` | La red está muy mal: imagen más pequeña y borrosa, pero en tiempo real |
+| El número de fps baja de 15 | Ni con calidad baja alcanza la red: acercar el router o usar el PC por cable de red |
+
+**fps** = cuadros (imágenes) por segundo. Con 25 el movimiento se ve fluido; con menos de 10 se ve a saltos.
+
+### El mapeo no depende de esto
+
+La calidad que ves en la consola solo afecta lo que llega a tu PC. El mapa 3D (RTAB-Map) usa la cámara completa (color y profundidad, 640 × 480) dentro de la Orin, sin pasar por la WiFi.
 
 ---
 
@@ -284,7 +303,7 @@ Primer objetivo antes de F1–F7: con el hardware de hoy y **solo la cámara**, 
 | **D · Repetir la ruta** | Seguidor *pure pursuit* sobre RTAB-Map en modo localización, con guardianes a bordo | ❌ Pendiente |
 | **E · Repartir CPU y GPU** | Medir, pasar trabajo a la GPU con CuPy y fijar núcleos; sin salir del modo 15 W | ❌ Pendiente |
 
-También quedó resuelto: la cámara enciende desde la consola y el video va a ~25 cuadros por segundo (ver «Cámara: qué se arregló y cómo leer el video»).
+También quedó resuelto: la cámara enciende desde la consola y el video va a ~25 cuadros por segundo (ver [Optimización de la cámara](#optimización-de-la-cámara)).
 
 ---
 
