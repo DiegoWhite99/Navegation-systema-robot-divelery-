@@ -417,7 +417,7 @@ RD.on('manejo', () => { Agente.mio = false; });
   }));
   function encenderCam() {
     if (camViva) { avisar('La cámara ya está encendida (se apaga al cerrar el mapeo o el panel).'); return; }
-    tCamPedida = Date.now(); enviar('/api/camara/encender'); camara();
+    tCamPedida = Date.now(); enviar('/api/camara/encender'); RD.emitir('camPedida'); camara();
   }
 
   // ---------------------------------------------------------------- botones

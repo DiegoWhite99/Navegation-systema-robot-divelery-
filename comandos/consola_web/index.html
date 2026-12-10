@@ -36,6 +36,15 @@
   </div>
 </header>
 
+<!-- Estado de un vistazo (estado.js): cámara, video y mapeo; la línea se mueve mientras algo arranca o guarda -->
+<div class="estado-sis" id="estadoSis" aria-live="polite">
+  <div class="ind" id="indCam" title="¿La cámara está enchufada y encendida?"><span class="punto"></span><svg class="ic"><use href="#i-camara"/></svg><b>Cámara</b><small>—</small></div>
+  <div class="ind" id="indVideo" title="¿Llegan imágenes nuevas de la cámara?"><span class="punto"></span><svg class="ic"><use href="#i-monitor"/></svg><b>Video</b><small>—</small></div>
+  <div class="ind" id="indMapeo" title="¿Se está haciendo un mapa?"><span class="punto"></span><svg class="ic"><use href="#i-mapa"/></svg><b>Mapeo</b><small>—</small></div>
+  <span class="carga-txt" id="cargaTxt"></span>
+  <div class="linea-carga" id="lineaCarga" role="progressbar" aria-label="Trabajando"></div>
+</div>
+
 <div class="alerta" id="alerta" role="alert"></div>
 
 <main>
@@ -404,6 +413,7 @@
 
 <script src="/consola/iconos.js"></script>
 <script src="/consola/nucleo.js"></script>
+<script src="/consola/estado.js"></script>
 <script src="/consola/cockpit.js"></script>
 <script src="/consola/mapas.js"></script>
 <script src="/consola/salud.js"></script>
