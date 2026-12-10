@@ -1,0 +1,11 @@
+[Unit]
+Description=Robot Delivery - vigilante del hotspot de la ESP32 (lo vuelve a encender si alguien lo quita)
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/home/robotic/Documents/ROS/comandos/guardia_hotspot.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

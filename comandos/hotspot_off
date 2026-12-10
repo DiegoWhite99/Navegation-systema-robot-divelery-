@@ -1,7 +1,13 @@
 #!/bin/bash
 # Apaga el hotspot; la Orin vuelve a conectarse sola a una red guardada.
 source "$(dirname "$(readlink -f "$0")")/red_lib.sh"
-hotspot_activo || { echo "El hotspot no está encendido."; exit 0; }
+hotspot_encendido || { echo "El hotspot no está encendido."; exit 0; }
+if hotspot_dedicado; then
+  echo "Apagando el hotspot de $AP_IFACE: la ESP32 queda sin red y los motores no obedecen hasta encenderlo (hotspot_on)."
+  systemctl --user stop robot-guardia-hotspot 2>/dev/null   # si no, el vigilante lo vuelve a encender en 5 s
+  nmcli con down "$AP_CON" >/dev/null
+  exit 0
+fi
 echo "Apagando el hotspot (se corta esta sesión SSH si entraste por él)…"
 nmcli con down "$AP_CON" >/dev/null
 sleep 12
