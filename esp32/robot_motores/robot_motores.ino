@@ -92,21 +92,44 @@ const uint8_t MPU_ADDR = 0x68;
 // --- Configuración PWM (12 Bits) ---
 const int FREQ = 5000;          // 5 kHz compatible con drivers ZS-X11H sin filtro RC
 const int RESOLUTION = 12;      // 0 a 4095 niveles
-const int PWM_MAX_LIMIT = 620;  // Límite seguro de voltaje (~0.50 V)
+const int PWM_MAX_LIMIT = 744;  // Límite seguro de voltaje (~0.60 V). 2026-12-10: era 620 (0.50 V); lo subió el usuario
 
 // --- IMPULSO DE ARRANQUE (KICKSTART) ---
 const int PWM_KICKSTART = 330;                 // Impulso base inicial para romper fricción
 const unsigned long TIEMPO_KICKSTART_MS = 95;  // Ventana corta para no saturar el PID
 
+// --- ARRANQUE SOSTENIDO DE RESCATE (2026-12-10) ---
+// Si una rueda tiene potencia pero sus Hall no cuentan en T_RUEDA_QUIETA_MS (no venció la inercia),
+// la potencia sube de PWM_RESCATE_INICIAL a PWM_RESCATE_MAX en T_RAMPA_RESCATE_MS y SE MANTIENE hasta
+// que los Hall cuentan; entonces vuelve a la potencia pedida. Si en T_MAX_RESCATE_MS no se movió,
+// descansa T_DESCANSO_RESCATE_MS (una rueda trabada no queda empujando sin parar) y reintenta.
+// Medido el 2026-12-10 (placa nueva, ruedas en el aire): la rueda izquierda no arranca desde quieta
+// con 500 pero sí con 558 y 620 sostenidos; con impulsos cortos (150–200 ms) a veces no arranca ni
+// con 620 (el ZS-X11H sube la potencia de a poco). Ya girando sigue con 217.
+const int PWM_RESCATE_INICIAL = 450;
+const int PWM_RESCATE_MAX = PWM_MAX_LIMIT;           // 744 = 0.6 V, el tope que fijó el usuario
+const unsigned long T_RUEDA_QUIETA_MS = 200;         // potencia sin pulsos Hall antes de rescatar
+const unsigned long T_RAMPA_RESCATE_MS = 300;
+const unsigned long T_MAX_RESCATE_MS = 1000;
+const unsigned long T_DESCANSO_RESCATE_MS = 300;   // con la rueda en 0 (ver el lazo de control)
+// Regla del usuario: el PWM de la ESP32 NUNCA da más de 0.6 V (744 de 4095 a 3.3 V = 0.5996 V).
+static_assert(PWM_MAX_LIMIT <= 744, "PWM_MAX_LIMIT pasa de 0.6 V");
+static_assert(PWM_KICKSTART <= PWM_MAX_LIMIT && PWM_RESCATE_MAX <= PWM_MAX_LIMIT &&
+              PWM_RESCATE_INICIAL <= PWM_RESCATE_MAX, "un impulso pasa del tope de 0.6 V");
+
 // Orientación Física de los Motores
 // 2026-12-03: invertidos (W iba hacia atrás). Antes: IZQ=HIGH, DER=LOW.
-const bool DIR_IZQ_AVANZAR = LOW;
-const bool DIR_DER_AVANZAR = HIGH;
+// 2026-12-10: placa nueva (USB CH340): todo iba al revés (W atrás, A a la derecha) → otra vez IZQ=HIGH, DER=LOW.
+// Placa anterior: IZQ=LOW, DER=HIGH (respaldo robot_motores.ino.bak-2026-12-10).
+const bool DIR_IZQ_AVANZAR = HIGH;
+const bool DIR_DER_AVANZAR = LOW;
 
 // Corrección de montaje en espejo de sensores Hall
 // 2026-12-03: invertidos junto con la dirección para que avanzar siga contando positivo.
-const bool INVERTIR_HALL_IZQ = true;
-const bool INVERTIR_HALL_DER = false;
+// 2026-12-10: placa nueva: con la dirección ya bien, FWD contaba -12/-14 → invertidos los dos.
+// Placa anterior: IZQ=true, DER=false.
+const bool INVERTIR_HALL_IZQ = false;
+const bool INVERTIR_HALL_DER = true;
 
 // --- CONFIGURACIÓN DE AVANCE/RETROCESO POR DISTANCIA (EN CENTÍMETROS) ---
 const float PULSOS_POR_CM = 2.09;
@@ -209,6 +232,51 @@ bool dirActualIzq = DIR_IZQ_AVANZAR;
 bool dirActualDer = DIR_DER_AVANZAR;
 
 unsigned long finKickstartMs = 0;
+
+// Estado del arranque de rescate de una rueda (ver PWM_RESCATE_INICIAL)
+struct Rescate {
+  unsigned long quietaDesdeMs;    // 0 = no se está contando
+  unsigned long inicioMs;         // 0 = no está rescatando
+  unsigned long descansoHastaMs;
+  unsigned long total;            // rescates empezados desde que arrancó la placa (va en STATUS)
+};
+Rescate rescateIzq = {0, 0, 0, 0};
+Rescate rescateDer = {0, 0, 0, 0};
+
+void reiniciarRescate(Rescate& r) {
+  r.quietaDesdeMs = 0;
+  r.inicioMs = 0;
+  r.descansoHastaMs = 0;
+}
+
+// PWM mínimo que debe recibir la rueda ahora (0 = sin rescate). La llama el lazo de control cada 20 ms.
+int impulsoRescate(Rescate& r, int pwmBase, float frec, unsigned long ahora) {
+  if (pwmBase <= 0 || ahora < finKickstartMs || frec > 0.0) {   // sin potencia, en el kickstart o ya gira
+    reiniciarRescate(r);
+    return 0;
+  }
+  if (r.inicioMs) {                                // rescatando: rampa y luego se mantiene en el tope
+    unsigned long t = ahora - r.inicioMs;
+    if (t >= T_MAX_RESCATE_MS) {                   // no se movió: descansa antes de reintentar
+      r.inicioMs = 0;
+      r.quietaDesdeMs = 0;
+      r.descansoHastaMs = ahora + T_DESCANSO_RESCATE_MS;
+      return 0;
+    }
+    long pwm = PWM_RESCATE_INICIAL +
+               (long)(PWM_RESCATE_MAX - PWM_RESCATE_INICIAL) * (long)min(t, T_RAMPA_RESCATE_MS) / (long)T_RAMPA_RESCATE_MS;
+    return constrain(max((int)pwm, pwmBase), 0, PWM_RESCATE_MAX);
+  }
+  if (ahora < r.descansoHastaMs) return 0;
+  if (r.quietaDesdeMs == 0) {
+    r.quietaDesdeMs = ahora;
+    return 0;
+  }
+  if (ahora - r.quietaDesdeMs < T_RUEDA_QUIETA_MS) return 0;
+  r.inicioMs = ahora;
+  r.total++;
+  return constrain(max(PWM_RESCATE_INICIAL, pwmBase), 0, PWM_RESCATE_MAX);
+}
 
 // --- LECTURA RÁPIDA DE ESTADO DE LOS 3 PINES ---
 inline uint8_t leerEstadoHallIzq() {
@@ -456,6 +524,8 @@ void setMotoresDirecto(int pctIzq, bool dirIzq, int pctDer, bool dirDer, String 
     pwmActualIzq = 0;
     pwmActualDer = 0;
     finKickstartMs = 0;
+    reiniciarRescate(rescateIzq);
+    reiniciarRescate(rescateDer);
     errorYawIntegral = 0.0;
     ajustePwmAplicado = 0;
     ledcWrite(PIN_PWM_IZQ, 0);
@@ -676,6 +746,7 @@ String estadoJson(const String& num) {
   j += "\"invYaw\":" + String(invertirCorreccionYaw ? "true" : "false") + ",";
   j += "\"syncEst\":\"" + estadoSyncTexto + "\",";
   j += "\"adjPwm\":" + String(ajustePwmAplicado) + ",";
+  j += "\"impIzq\":" + String(rescateIzq.total) + ",\"impDer\":" + String(rescateDer.total) + ",";   // rescates de arranque empezados
   j += "\"fw\":\"" + String(FW_VERSION) + "\",";
   j += "\"rot\":1,";   // sabe girar en el sitio (CTRL ROTL/ROTR)
   j += "\"tr\":\"" + String(puertoOrin == &orinUdp ? "wifi" : "cable") + "\",";   // por dónde llegan las órdenes
@@ -1049,6 +1120,10 @@ void actualizarMedicionYSincronizacion() {
     int baseEfectivaIzq = (ahoraMs < finKickstartMs && pwmBaseIzq > 0) ? max(pwmBaseIzq, PWM_KICKSTART) : pwmBaseIzq;
     int baseEfectivaDer = (ahoraMs < finKickstartMs && pwmBaseDer > 0) ? max(pwmBaseDer, PWM_KICKSTART) : pwmBaseDer;
 
+    // Rueda con potencia pero quieta: arranque sostenido de rescate (hasta que los Hall cuentan)
+    baseEfectivaIzq = max(baseEfectivaIzq, impulsoRescate(rescateIzq, pwmBaseIzq, frecActualIzq, ahoraMs));
+    baseEfectivaDer = max(baseEfectivaDer, impulsoRescate(rescateDer, pwmBaseDer, frecActualDer, ahoraMs));
+
     bool enLineaRecta = (modoActual == "FWD" || modoActual == "REV") && (pwmBaseIzq > 0);
 
     if (!syncHabilitada) {
@@ -1100,6 +1175,11 @@ void actualizarMedicionYSincronizacion() {
       pwmActualIzq = baseEfectivaIzq;
       pwmActualDer = baseEfectivaDer;
     }
+
+    // Descanso tras un rescate fallido: esa rueda en 0, para que el ZS-X11H suelte su protección de
+    // rotor bloqueado (solo se suelta con la señal en cero) antes del siguiente intento.
+    if (ahoraMs < rescateIzq.descansoHastaMs) pwmActualIzq = 0;
+    if (ahoraMs < rescateDer.descansoHastaMs) pwmActualDer = 0;
 
     ledcWrite(PIN_PWM_IZQ, pwmActualIzq);
     ledcWrite(PIN_PWM_DER, pwmActualDer);
