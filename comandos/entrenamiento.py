@@ -68,6 +68,7 @@ RANGOS = {
 
 _lock = threading.Lock()
 _proc = None
+_t_lanzado = 0.0
 
 
 def _leer_json(ruta):
@@ -153,6 +154,15 @@ def estado(base=None):
     av = _leer_json(AVANCE) or {}
     if not corriendo and av.get("estado") in ("preparando", "entrenando"):
         av = dict(av, estado="cortado", texto="El entrenamiento se cortó antes de terminar.")
+    if not corriendo and _t_lanzado and float(av.get("t") or 0) < _t_lanzado:
+        # se lanzó pero no alcanzó a escribir avance: se cayó al arrancar → la última línea del registro
+        try:
+            with open(REGISTRO, encoding="utf-8", errors="replace") as f:
+                lineas = [l.strip() for l in f if l.strip()]
+        except OSError:
+            lineas = []
+        av = {"estado": "error", "t": _t_lanzado,
+              "texto": "El entrenamiento falló al arrancar: " + (lineas[-1][:200] if lineas else "sin detalles")}
     base = base if base and BASE_RE.match(base) else av.get("mapa")
     return {"corriendo": corriendo, "avance": av, "mapa": base, "resultado": _resumen(_resultado(base)),
             "aplicado": _leer_json(APLICADO),
@@ -160,7 +170,7 @@ def estado(base=None):
 
 
 def empezar(base, nivel="normal"):
-    global _proc
+    global _proc, _t_lanzado
     if not base or not BASE_RE.match(base):
         return "Escoge un mapa."
     if nivel not in NIVELES:
@@ -178,6 +188,7 @@ def empezar(base, nivel="normal"):
             _proc = subprocess.Popen(["nice", "-n", "10", "python3", ENTRENAR_PY, "--mapa", base, "-j", "2",
                                       *NIVELES[nivel][0]], stdout=log, stderr=subprocess.STDOUT,
                                      cwd=os.path.dirname(ENTRENAR_PY), start_new_session=True)
+            _t_lanzado = time.time()
         finally:
             log.close()
     return None
@@ -478,3 +489,34 @@ def iniciar_vigilante(cada=3.0):
 
     _vigilante = threading.Thread(target=bucle, name="vigilante-entrenamiento", daemon=True)
     _vigilante.start()
+
+
+
+# ---------------------------------------------------------------- registro (botón «Registro» del simulador)
+def registro(max_sesiones=50):
+    """Sesiones de entrenamiento (datasets/entrenamiento/sesiones.jsonl, la más nueva primero) y, si hay
+    una corriendo, la ruta con la que está alimentando el dataset y los últimos recorridos."""
+    sesiones = {}
+    try:
+        with open(os.path.join(SALIDA, "sesiones.jsonl"), encoding="utf-8") as f:
+            for linea in f:
+                try:
+                    d = json.loads(linea)
+                except ValueError:
+                    continue
+                if isinstance(d, dict) and d.get("sesion"):
+                    sesiones.setdefault(d["sesion"], {}).update(d)
+    except OSError:
+        pass
+    with _lock:
+        corriendo = _vivo()
+    av = _leer_json(AVANCE) or {}
+    lista = sorted(sesiones.values(), key=lambda x: x["sesion"], reverse=True)[:max_sesiones]
+    for x in lista:
+        if x.get("evento") == "termina":
+            x["estado"] = "listo" if x.get("listo") else "revisar"
+        elif corriendo and av.get("sesion") == x["sesion"]:
+            x["estado"] = "entrenando"
+        else:
+            x["estado"] = "cortada"
+    return {"corriendo": corriendo, "avance": av if corriendo or av.get("sesion") else av, "sesiones": lista}

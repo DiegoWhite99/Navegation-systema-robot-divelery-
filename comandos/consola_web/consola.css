@@ -655,3 +655,23 @@ html[data-tema="oscuro"] .insignia.d3{background:#0c2a3d;color:#7dd3fc}
 .ent-g-det{padding:0 11px 11px}
 .ent-g-det .ent-comp{margin-top:0}
 .ent-cambios{gap:6px 10px;font-size:12.5px} .ent-cambios dd{white-space:nowrap} .ent-cambios dt{min-width:0}
+/* registro del entrenamiento (ventana) */
+.sim-entreno .t-cab #bEntRegistro{margin-left:6px}
+.ent-reg{width:min(640px,94vw);max-height:86vh;overflow:auto;padding:18px 20px}
+.ent-reg .t-cab{display:flex;align-items:center;justify-content:space-between}
+.ent-reg-vivo{padding:12px;border-radius:12px;background:var(--acento-suave);margin-top:8px}
+.ent-reg-fila{display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between;align-items:baseline;margin-bottom:8px;font-size:13px}
+.ent-reg-fila span{color:var(--suave);font-variant-numeric:tabular-nums}
+.ent-reg-vivo .cal-barra{background:var(--tarjeta)} .ent-reg-vivo .cal-barra i{background:var(--acento)}
+.ent-reg-curso{display:flex;flex-direction:column;gap:6px}
+.ent-reg-curso>div{display:grid;grid-template-columns:auto 1fr;gap:0 8px;align-items:center;font-size:13px}
+.ent-reg-curso small{grid-column:2;color:var(--suave);font-size:11.5px;overflow-wrap:anywhere}
+.punto.vivo{animation:latido 1.4s infinite}
+.ent-reg-tabla{display:flex;flex-direction:column;font-size:12.5px;font-variant-numeric:tabular-nums}
+.ent-reg-tabla>div{display:grid;grid-template-columns:62px minmax(0,1fr) 34px 78px 52px;gap:8px;padding:5px 2px;border-bottom:1px dashed var(--linea);align-items:center}
+.ent-reg-tabla b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ent-reg-tabla span{color:var(--suave)} .ent-reg-tabla .ok{color:var(--ok)} .ent-reg-tabla .aviso{color:var(--aviso)} .ent-reg-tabla .mal{color:var(--mal)}
+.ent-reg-ses .item{align-items:flex-start}
+.ent-reg-ses .n b{white-space:normal}
+.ent-reg-ses .ruta-ds{font-family:ui-monospace,monospace;font-size:11px;overflow-wrap:anywhere}
+@media (max-width:520px){.ent-reg-tabla>div{grid-template-columns:56px minmax(0,1fr) 70px}.ent-reg-tabla>div>span:nth-child(3),.ent-reg-tabla>div>span:nth-child(5){display:none}}

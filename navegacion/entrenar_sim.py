@@ -14,6 +14,10 @@ Cada prueba cambia lo que el simulador no conoce bien (randomización): velocida
 ruedas, una rueda más lenta que la otra (como el Hall derecho), retardo de la red, ruido y huecos
 del LIDAR y a veces una persona que se cruza. Lo que no ha visto (gris) cuenta como pared.
 
+Dataset: cada recorrido queda en datasets/entrenamiento/<mapa>/<fecha>/recorridos/*.npz (escaneos del
+LIDAR como /scan, órdenes del agente, pose real, choques), con indice.csv y manifiesto.json
+(--sin-dataset lo apaga). Sirve para revisar recorridos y para entrenar la red neuronal (fase 3).
+
 No toca robot.conf ni la ESP32: deja el resultado en datasets/entrenamiento/<mapa>/ (y ultimo.json),
 y se aplica después, con revisión, desde la consola. El avance va a /dev/shm/panel_slam/entrenamiento.json.
 
@@ -41,9 +45,44 @@ from scipy.sparse.csgraph import dijkstra
 AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, AQUI)
 from agente import Agente, Config  # noqa: E402
-from agente_ros import CLAVES, VEL_MAX, config_robot  # noqa: E402
 from fronteras import objetivo_relativo  # noqa: E402
 from mundo import RUEDAS, Mundo, Robot  # noqa: E402
+
+# Como agente_ros.py (CLAVES, VEL_MAX, config_robot), pero sin importarlo: ese módulo necesita ROS
+# (rclpy) y la consola lanza el entrenamiento con el Python del sistema, sin ROS cargado.
+CONF = os.environ.get("ROBOT_CONF") or os.path.expanduser("~/.config/robot_delivery/robot.conf")
+VEL_MAX = 40                 # % tope del agente (el mismo de agente_ros.py)
+CLAVES = {"AGENTE_VEL": ("vel", int), "AGENTE_VEL_MIN": ("vel_min", int), "AGENTE_VEL_GIRO": ("vel_giro", int),
+          "ROBOT_ANCHO": ("ancho", float), "ROBOT_LARGO": ("largo", float),
+          "ROBOT_ENTRE_RUEDAS": ("entre_ruedas", float),
+          "LIDAR_X": ("x_lidar", float), "LIDAR_GIRO_GRADOS": ("lidar_giro", float),
+          "AGENTE_MARGEN": ("margen", float), "AGENTE_MARGEN_DURO": ("margen_duro", float),
+          "AGENTE_D_PARAR": ("d_parar", float),
+          "AGENTE_D_LENTO": ("d_lento", float), "AGENTE_D_LIBRE": ("d_libre", float),
+          "AGENTE_ESPERA_S": ("t_espera", float), "AGENTE_RETARDO_S": ("retardo", float)}
+
+
+def config_robot():
+    cfg, conf = Config(), {}
+    try:
+        with open(CONF, encoding="utf-8") as f:
+            for linea in f:
+                linea = linea.strip()
+                if "=" in linea and not linea.startswith("#"):
+                    k, v = linea.split("=", 1)
+                    conf[k.strip()] = v.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    for clave, (campo, tipo) in CLAVES.items():
+        if conf.get(clave):
+            try:
+                setattr(cfg, campo, tipo(conf[clave]))
+            except ValueError:
+                pass
+    cfg.vel, cfg.vel_giro = min(cfg.vel, VEL_MAX), min(cfg.vel_giro, VEL_MAX)
+    cfg.vel_min = min(cfg.vel_min, cfg.vel)
+    return cfg
+
 
 RAIZ = os.path.dirname(AQUI)
 MAPAS_3D = os.environ.get("ROBOT_MAPAS_3D", os.path.join(RAIZ, "mapas", "3d"))
@@ -69,6 +108,20 @@ def escribir_json(ruta, datos):
     with open(ruta + ".tmp", "w", encoding="utf-8") as f:
         json.dump(datos, f, ensure_ascii=False, indent=1)
     os.replace(ruta + ".tmp", ruta)
+
+
+SESIONES = os.path.join(SALIDA, "sesiones.jsonl")
+
+
+def registrar_sesion(**d):
+    """Una línea por evento de sesión (empieza / termina / falla) en datasets/entrenamiento/sesiones.jsonl."""
+    d["t"] = time.time()
+    try:
+        os.makedirs(SALIDA, exist_ok=True)
+        with open(SESIONES, "a", encoding="utf-8") as f:
+            f.write(json.dumps(d, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
 
 
 def avance(**d):
@@ -227,7 +280,7 @@ class RobotAzar(Robot):
 
 def prueba(trabajo):
     """Un recorrido del agente por una ruta con una semilla. Devuelve las cuentas."""
-    (base, cfg_d, ruta, semilla, robot_m) = trabajo
+    (base, cfg_d, ruta, semilla, robot_m, archivo) = trabajo
     mundo = MUNDO_CACHE.get(base)
     if mundo is None:
         mundo = MUNDO_CACHE[base] = cargar(base)[0]
@@ -256,12 +309,16 @@ def prueba(trabajo):
     dt, t, t_scan, scan, t_dec = 0.02, 0.0, -1.0, None, 0.0
     pendientes, choques, chocando, cerca, llego, t_llego = [], 0, False, 0, False, None
     estados = {}
+    # dataset: un escaneo por vuelta del LIDAR y una decisión por ciclo, con la pose real (lo que el robot no sabe)
+    ds_scan_t, ds_scan, ds_dec = [], [], []
     while t < dur:
         if t - t_scan >= 1 / 7:
             d = m.rayos(robot.x, robot.y, robot.th, angulos, rmax=8.0, t=t)
             d = d + rng.normal(0, 1, d.shape) * (ruido + 0.01 * np.nan_to_num(d, posinf=0))
             d[rng.random(d.shape) < huecos] = np.inf
             scan, t_scan = np.where(np.isfinite(d) & (d >= 0.1), d, 0.0), t
+            if archivo:
+                ds_scan_t.append(t); ds_scan.append(scan.astype(np.float16))
         if math.hypot(robot.x - camino[-1][0], robot.y - camino[-1][1]) < LLEGADA:
             llego, t_llego = True, t
             break
@@ -271,6 +328,10 @@ def prueba(trabajo):
             o = agente.paso(angulos, scan, t, edad_scan=t - t_scan, objetivo=obj)
             pendientes.append((t + retardo_real, o.cmd, o.vel))
             estados[o.estado] = estados.get(o.estado, 0) + 1
+            if archivo:
+                ds_dec.append((t, robot.x, robot.y, robot.th, CMDS.index(o.cmd) if o.cmd in CMDS else 0, o.vel,
+                               ESTADOS.index(o.estado) if o.estado in ESTADOS else -1,
+                               np.nan if obj is None else obj, len(ds_scan) - 1, choques))
             if o.estado in ("ATASCADO", "GIRO_INVERTIDO"):
                 break
         while pendientes and pendientes[0][0] <= t:
@@ -287,12 +348,26 @@ def prueba(trabajo):
             if m.choca(robot.x, robot.y, robot.th, robot_m["largo"] + 0.04, robot_m["ancho"] + 0.04, t):
                 cerca += 1
         t += dt
-    return dict(ruta=ruta["id"], llego=llego, t=round(t_llego if llego else t, 1), choques=choques,
-                roces_s=round(cerca * dt, 2), recorrido=round(robot.recorrido, 2), largo=round(largo_m, 2),
-                atascado=estados.get("ATASCADO", 0) > 0)
+    res = dict(ruta=ruta["id"], llego=llego, t=round(t_llego if llego else t, 1), choques=choques,
+               roces_s=round(cerca * dt, 2), recorrido=round(robot.recorrido, 2), largo=round(largo_m, 2),
+               atascado=estados.get("ATASCADO", 0) > 0)
+    if archivo:
+        dec = np.array(ds_dec, np.float32).reshape(-1, 10)
+        tmp = archivo + ".tmp.npz"
+        np.savez_compressed(
+            tmp, scan_t=np.array(ds_scan_t, np.float32), scan=np.array(ds_scan, np.float16).reshape(-1, len(angulos)),
+            t=dec[:, 0], pose=dec[:, 1:4], cmd=dec[:, 4].astype(np.int8), vel=dec[:, 5].astype(np.int8),
+            estado=dec[:, 6].astype(np.int8), objetivo_grados=dec[:, 7], scan_idx=dec[:, 8].astype(np.int32),
+            choques=dec[:, 9].astype(np.int16), camino=np.array(camino, np.float32),
+            azar=np.array([robot.k, gi, gd, retardo_real, ruido, huecos], np.float32),
+            resultado=np.array([llego, choques, cerca * dt, robot.recorrido], np.float32))
+        os.replace(tmp, archivo)
+    return res
 
 
 MUNDO_CACHE = {}
+CMDS = ["STOP", "FWD", "REV", "LEFT", "RIGHT", "ROTL", "ROTR"]
+ESTADOS = ["AVANZA", "OBSTACULO", "BUSCA", "GIRA", "RETROCEDE", "ATASCADO", "GIRO_INVERTIDO", "SIN_ENLACE", "SIN_LIDAR"]
 
 
 def _init():
@@ -340,6 +415,7 @@ def main():
     ap.add_argument("-j", type=int, default=2, help="procesos a la vez")
     ap.add_argument("--semilla", type=int, default=7)
     ap.add_argument("--rapido", action="store_true")
+    ap.add_argument("--sin-dataset", action="store_true", help="no guardar cada recorrido")
     a = ap.parse_args()
     if a.rapido:
         a.variantes, a.pruebas, a.puntos = 2, 1, 3
@@ -382,15 +458,41 @@ def main():
     trabajos, total = [], len(lista) * len(rutas) * a.pruebas
     print(f"Mapa {base}: {len(metas)} metas, {len(rutas)} rutas, {len(lista)} variantes × {a.pruebas} pruebas = {total} recorridos")
     resultados = {i: [] for i in range(len(lista))}
+    fecha = time.strftime("%Y%m%d_%H%M%S")
+    sesion = fecha
+    ds_dir = None if a.sin_dataset else os.path.join(SALIDA, base, fecha)
+    if ds_dir:
+        os.makedirs(os.path.join(ds_dir, "recorridos"), exist_ok=True)
+    nombres = []
     for vi, c in enumerate(lista):
         cfg_d = asdict(replace(cfg0, **c))
         for r in rutas:
             for p in range(a.pruebas):
-                trabajos.append((vi, (base, cfg_d, r, int(a.semilla * 100003 + r["id"] * 1009 + p * 7), robot_m)))  # misma semilla para todas las variantes: comparación justa
-    hechos, mejor = 0, None
+                nombre_r = f"v{vi + 1:02d}_r{r['id'] + 1:02d}_p{p + 1}"
+                nombres.append(nombre_r)
+                archivo = os.path.join(ds_dir, "recorridos", nombre_r + ".npz") if ds_dir else None
+                trabajos.append((vi, (base, cfg_d, r, int(a.semilla * 100003 + r["id"] * 1009 + p * 7), robot_m, archivo)))  # misma semilla para todas las variantes: comparación justa
+    hechos, mejor, filas, recientes = 0, None, [], []
+    registrar_sesion(sesion=sesion, evento="empieza", inicio=time.strftime("%Y-%m-%d %H:%M:%S"), mapa=base,
+                     mapa_nombre=info.get("nombre", base), variantes=len(lista), pruebas=a.pruebas, rutas=len(rutas),
+                     total=total, dataset=os.path.relpath(ds_dir, RAIZ) if ds_dir else None)
+
+    def en_curso(desde_k):
+        """Los recorridos que los procesos están corriendo ahora (los siguientes j de la lista)."""
+        out = []
+        for k in range(desde_k, min(len(trabajos), desde_k + max(1, a.j))):
+            vi_k, (_, _, r_k, _, _, _) = trabajos[k]
+            out.append(dict(archivo=nombres[k], ruta=f"{r_k['desde']} → {r_k['hasta']}", variante=vi_k + 1,
+                            prueba=int(nombres[k].rsplit("_p", 1)[1]), vel=lista[vi_k]["vel"]))
+        return out
     with Pool(max(1, a.j), initializer=_init) as pool:
-        for vi, res_p in zip([t[0] for t in trabajos], pool.imap(prueba, [t[1] for t in trabajos], chunksize=1)):
+        for k, (vi, res_p) in enumerate(zip([t[0] for t in trabajos], pool.imap(prueba, [t[1] for t in trabajos], chunksize=1))):
             resultados[vi].append(res_p)
+            r_ = rutas[res_p["ruta"]]
+            filas.append([nombres[k], vi + 1, r_["desde"], r_["hasta"], lista[vi]["vel"], int(res_p["llego"]), res_p["choques"],
+                          res_p["roces_s"], res_p["t"], res_p["recorrido"], res_p["largo"], int(res_p["atascado"])])
+            recientes = ([dict(hora=time.strftime("%H:%M:%S"), archivo=nombres[k], ruta=f"{r_['desde']} → {r_['hasta']}",
+                               variante=vi + 1, llego=res_p["llego"], choques=res_p["choques"], t=res_p["t"])] + recientes)[:25]
             hechos += 1
             if len(resultados[vi]) == len(rutas) * a.pruebas:
                 q = calificar(resultados[vi])
@@ -398,7 +500,8 @@ def main():
                     mejor = (vi, q)
                 print(f"  variante {vi + 1:2d}/{len(lista)}: nota {q['nota']:6.1f} · llega {q['exito'] * 100:3.0f} % · choques {q['choques']} · roces {q['roces_s']} s · vel {lista[vi]['vel']} %", flush=True)
             if hechos % 3 == 0 or hechos == total:
-                avance(estado="entrenando", mapa=base, avance=round(hechos / total, 3), hechos=hechos, total=total,
+                avance(estado="entrenando", mapa=base, sesion=sesion, avance=round(hechos / total, 3), hechos=hechos, total=total,
+                       en_curso=en_curso(hechos), recientes=recientes,
                        mejor=mejor and dict(variante=mejor[0], **mejor[1]),
                        texto=f"Recorrido {hechos} de {total}", segundos=round(time.time() - t0))
     notas = {vi: calificar(rs) for vi, rs in resultados.items()}
@@ -432,10 +535,33 @@ def main():
         rutas=rutas_out,
         variantes=[dict(n=vi + 1, conf=lista[vi], **notas[vi]) for vi in range(len(lista))])
     carpeta = os.path.join(SALIDA, base)
-    nombre = time.strftime("%Y%m%d_%H%M%S") + ".json"
+    nombre = fecha + ".json"
+    if ds_dir:
+        import csv
+        with open(os.path.join(ds_dir, "indice.csv"), "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["archivo", "variante", "desde", "hasta", "vel", "llego", "choques", "roces_s", "t_s", "recorrido_m", "largo_m", "atascado"])
+            w.writerows(filas)
+        tam = sum(os.path.getsize(os.path.join(ds_dir, "recorridos", n)) for n in os.listdir(os.path.join(ds_dir, "recorridos")))
+        escribir_json(os.path.join(ds_dir, "manifiesto.json"), dict(
+            version=1, tipo="entrenamiento_simulado", mapa=base, fecha=resultado["fecha"], recorridos=len(filas),
+            mb=round(tam / 1e6, 1), resultado=nombre, robot=robot_m, azar=AZAR, mejor_variante=vi_mejor + 1,
+            formato=dict(
+                scan="metros por rayo como /scan del X2 (0 = sin lectura), float16, 300 rayos de -pi a pi (x adelante, + izquierda), 7 Hz",
+                scan_t="s de cada escaneo", t="s de cada decisión (cada ciclo del agente)",
+                pose="x, y, rumbo (rad) reales en el marco del mapa (el robot no los conoce)",
+                cmd=CMDS, vel="% de la orden", estado=ESTADOS, objetivo_grados="rumbo al camino (+ izquierda) o NaN",
+                scan_idx="escaneo que vio el agente en esa decisión", choques="choques acumulados",
+                camino="ruta planeada (x, y)", azar="m/s por %, rueda izq, rueda der, retardo s, ruido, huecos",
+                resultado="llegó, choques, roces s, recorrido m")))
+        resultado["dataset"] = os.path.relpath(ds_dir, RAIZ)
     escribir_json(os.path.join(carpeta, nombre), resultado)
     escribir_json(os.path.join(carpeta, "ultimo.json"), resultado)
-    avance(estado="listo", mapa=base, avance=1.0, archivo=os.path.join(carpeta, nombre),
+    registrar_sesion(sesion=sesion, evento="termina", fin=time.strftime("%Y-%m-%d %H:%M:%S"), mapa=base,
+                     recorridos=len(filas), nota=q["nota"], nota_antes=notas[0]["nota"], exito=q["exito"], choques=q["choques"],
+                     listo=resultado["listo_para_aplicar"], segundos=resultado["segundos"],
+                     dataset=resultado.get("dataset"), mb=round(sum(os.path.getsize(os.path.join(ds_dir, "recorridos", n)) for n in os.listdir(os.path.join(ds_dir, "recorridos"))) / 1e6, 1) if ds_dir else 0)
+    avance(estado="listo", mapa=base, sesion=sesion, avance=1.0, archivo=os.path.join(carpeta, nombre), recientes=recientes,
            texto=f"Listo: nota {q['nota']} (antes {notas[0]['nota']}), llega {round(q['exito'] * 100)} %, {q['choques']} choques",
            segundos=round(time.time() - t0), mejor=dict(variante=vi_mejor, **q))
     print(f"\nMejor: variante {vi_mejor + 1} · nota {q['nota']} (la actual del robot: {notas[0]['nota']}) · llega {q['exito'] * 100:.0f} % · choques {q['choques']}")

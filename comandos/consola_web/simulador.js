@@ -171,6 +171,8 @@
   let ent = null, tEnt = 0, rutasApr = [], rutasBuf = null, cola = [], nivelEnt = 'normal';
   // pestaña «Guardados»: entrenamientos guardados sin el robot y «Aceptar y enlazar»
   let tabEnt = 'entrenar', guard = null, tGuard = 0, guardSel = '';
+  let avisadoFallo = 0;
+  let regAbierto = false, tReg = 0;  // ventana «Registro»           // el aviso de un entrenamiento que falló sale una sola vez
   let infla = null, alcanzable = null;
 
   // ---------------------------------------------------------------- WebGL
@@ -492,7 +494,7 @@
     if (!vivo) return;
     raf = requestAnimationFrame(cuadro);
     const dt = Math.min(0.3, (t - (tAnt || t)) / 1000); tAnt = t;
-    seguirMapaReal(); sondearEntreno(); sondearGuardados();
+    seguirMapaReal(); sondearEntreno(); sondearGuardados(); sondearRegistro();
     if (!mundo) return;
     const pasos = Math.max(1, Math.ceil(dt / 0.0125));
     for (let k = 0; k < pasos; k++) paso(dt / pasos);
@@ -902,8 +904,12 @@
       : res ? (res.listo_para_aplicar ? ['ok', 'Listo'] : ['aviso', 'Revisar']) : ['', 'Sin entrenar'];
     etiqueta('eEntreno', et[0], et[1]);
     if (!selBase) { $('entResultado').innerHTML = '<p class="sim-nota">Escoge un mapa real (unido) en Escena para entrenar.</p>'; return; }
+    // un entrenamiento que falló o se cortó (hace menos de 10 min): se dice por qué
+    const fallo = !corriendo && ['error', 'cortado'].includes(av.estado) && Date.now() / 1000 - (av.t || 0) < 600
+      ? `<p class="sim-nota tenue">${esc(av.texto || 'El entrenamiento no terminó.')}</p>` : '';
+    if (fallo && av.t !== avisadoFallo) { avisadoFallo = av.t; avisar(av.texto || 'El entrenamiento no terminó.', 'mal'); }
     if (!res) {
-      $('entResultado').innerHTML = `<p class="sim-nota">${corriendo ? 'Cuando termine, aquí aparecen las rutas aprendidas y los ajustes.' : 'Este mapa todavía no tiene entrenamiento. «Normal» tarda unos 8 minutos; el robot real no se mueve.'}</p>`;
+      $('entResultado').innerHTML = fallo + `<p class="sim-nota">${corriendo ? 'Cuando termine, aquí aparecen las rutas aprendidas y los ajustes.' : 'Este mapa todavía no tiene entrenamiento. «Normal» tarda unos 8 minutos; el robot real no se mueve.'}</p>`;
       return;
     }
     const a = res.actual || {}, b = res.aprendido || {}, pct = x => Math.round((x || 0) * 100) + ' %';
@@ -911,7 +917,7 @@
     const ap = e.aplicado && e.aplicado.mapa === selBase && e.aplicado.entrenamiento === res.fecha ? e.aplicado : null;
     const cambios = Object.entries(b.conf || {}).concat([['AGENTE_VEL_TOPE', (res.limites_esp32 || {}).vel_max_pct], ['AGENTE_VEL_GIRO_TOPE', (res.limites_esp32 || {}).vel_giro_max_pct]])
       .map(([k, v]) => [k, (a.conf || {})[k], v]);
-    $('entResultado').innerHTML = `
+    $('entResultado').innerHTML = fallo + `
       <div class="ent-comp">
         <div><small>Ajustes actuales</small><b>${fmt(a.nota, 0)}</b><span>llega ${pct(a.exito)} · ${a.choques ?? '—'} choques</span></div>
         <div class="${res.listo_para_aplicar ? 'ok' : 'aviso'}"><small>Aprendido</small><b>${fmt(b.nota, 0)}</b><span>llega ${pct(b.exito)} · ${b.choques ?? '—'} choques</span></div>
@@ -1022,6 +1028,40 @@
     }));
   }
 
+  // ---------------------------------------------------------------- registro de sesiones (botón «Registro»)
+  function abrirRegistro(si) {
+    regAbierto = si; $('entRegVentana').hidden = !si;
+    if (si) { tReg = 0; sondearRegistro(true); $('bEntRegCerrar').focus(); }
+  }
+  async function sondearRegistro(ya) {
+    if (!regAbierto) return;
+    const ahora = performance.now();
+    if (!ya && tReg && ahora - tReg < 1500) return;
+    tReg = ahora;
+    const r = await pedir('/sistema/entrenamiento/registro');
+    if (!regAbierto) return;
+    if (!r || r.error) { $('entRegCuerpo').innerHTML = `<p class="sim-nota tenue">${r && r.error === 'no existe' ? 'Falta reiniciar la consola (systemctl --user restart robot-panel-url).' : 'No pude leer el registro.'}</p>`; return; }
+    const av = r.avance || {}, ses = r.sesiones || [];
+    const EST = {entrenando: ['acento', 'Entrenando'], listo: ['ok', 'Lista'], revisar: ['aviso', 'Revisar'], cortada: ['mal', 'Cortada']};
+    const fechaSes = id => id ? `${id.slice(6, 8)}/${id.slice(4, 6)}/${id.slice(0, 4)} ${id.slice(9, 11)}:${id.slice(11, 13)}` : '';
+    const vivoHtml = r.corriendo ? `
+      <div class="ent-reg-vivo">
+        <div class="ent-reg-fila"><b>Sesión ${esc(av.sesion || '…')}</b><span>${Math.round((av.avance || 0) * 100)} % · ${av.hechos ?? 0} de ${av.total ?? '?'} recorridos · ${av.segundos ?? 0} s</span></div>
+        <div class="cal-barra"><i style="width:${Math.round((av.avance || 0) * 100)}%"></i></div>
+        <div class="sub">Alimentando ahora</div>
+        <div class="ent-reg-curso">${(av.en_curso || []).map(c => `<div><span class="punto ok vivo"></span><b>${esc(c.ruta)}</b><small>variante ${c.variante} · prueba ${c.prueba} · ${c.vel} % · ${esc(c.archivo)}.npz</small></div>`).join('') || '<small>Preparando el mapa…</small>'}</div>
+      </div>` : '<p class="sim-nota">No hay un entrenamiento corriendo ahora.</p>';
+    const rec = av.recientes || [];
+    $('entRegCuerpo').innerHTML = vivoHtml + (rec.length ? `
+      <div class="sub">Últimos recorridos${av.sesion ? ' · sesión ' + esc(av.sesion) : ''}</div>
+      <div class="ent-reg-tabla" role="table">${rec.map(x => `<div role="row"><span>${esc(x.hora)}</span><b>${esc(x.ruta)}</b><span>v${x.variante}</span>
+        <span class="${x.choques ? 'mal' : x.llego ? 'ok' : 'aviso'}">${x.choques ? x.choques + ' choque' + (x.choques > 1 ? 's' : '') : x.llego ? 'llegó' : 'no llegó'}</span><span>${fmt(x.t, 1)} s</span></div>`).join('')}</div>` : '') + `
+      <div class="sub">Sesiones · ${ses.length}</div>
+      <div class="lista ent-reg-ses">${ses.length ? ses.map(x => { const [c, t] = EST[x.estado] || ['', x.estado]; return `
+        <div class="item"><div class="n"><b>Sesión ${esc(x.sesion)}</b><small>${esc(fechaSes(x.sesion))} · ${esc(x.mapa_nombre || x.mapa || '')} · ${x.recorridos ?? x.total ?? '?'} recorridos${x.mb ? ' · ' + x.mb + ' MB' : ''}${x.nota != null ? ` · nota ${fmt(x.nota_antes, 0)} → <b>${fmt(x.nota, 0)}</b>` : ''}</small>${x.dataset ? `<small class="ruta-ds">${esc(x.dataset)}</small>` : ''}</div>
+          <span class="etiqueta ${c}">${esc(t)}</span></div>`; }).join('') : '<div class="vacio-txt">Todavía no hay sesiones.</div>'}</div>`;
+  }
+
   let listo = false;
   function preparar() {
     if (listo) return true;
@@ -1037,6 +1077,10 @@
     }));
     $('bEntrenar').addEventListener('click', entrenar);
     $$('#entTabs [data-tab]').forEach(b => b.addEventListener('click', () => ponerTab(b.dataset.tab)));
+    $('bEntRegistro').addEventListener('click', () => abrirRegistro(true));
+    $('bEntRegCerrar').addEventListener('click', () => abrirRegistro(false));
+    $('entRegVentana').addEventListener('click', e => { if (e.target === $('entRegVentana')) abrirRegistro(false); });
+    addEventListener('keydown', e => { if (regAbierto && e.key === 'Escape') abrirRegistro(false); });
     $('bEntCancelar').addEventListener('click', async () => { await pedir('/sistema/entrenamiento', {accion: 'cancelar'}); tEnt = 0; });
     $('bSimReiniciar').addEventListener('click', () => { if (mundo) construirMundo(mundo); });
     $('bSimLidar').addEventListener('click', () => { verLidar = !verLidar; $('bSimLidar').classList.toggle('on', verLidar); });
@@ -1058,6 +1102,6 @@
       if (!mundo || base !== selBase || (mundo.demo && base)) await cargarMapa(base);
       else fijarHash(selBase ? '#simulador/' + selBase : '#simulador');
     },
-    salir() { vivo = false; cancelAnimationFrame(raf); cola = []; },
+    salir() { vivo = false; cancelAnimationFrame(raf); cola = []; abrirRegistro(false); },
   });
 })();

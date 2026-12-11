@@ -417,6 +417,8 @@ class Manejador(BaseHTTPRequestHandler):
             return self._json(consola_sistema.salud())
         if que == "wifi":
             return self._json(consola_sistema.redes_wifi())
+        if que == "entrenamiento/registro":
+            return self._json(entrenamiento.registro())
         if que == "entrenamiento/guardados":
             return self._json(entrenamiento.guardados())
         m = re.fullmatch(r"entrenamiento(?:/([a-z0-9_]+))?", que)     # /sistema/entrenamiento[/<mapa>]

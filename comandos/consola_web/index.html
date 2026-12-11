@@ -246,7 +246,8 @@
         </div>
       </div>
       <div class="tarjeta crece sim-entreno">
-        <div class="t-cab"><h3><svg class="ic"><use href="#i-robot"/></svg>Entrenamiento</h3><span class="etiqueta" id="eEntreno">—</span></div>
+        <div class="t-cab"><h3><svg class="ic"><use href="#i-robot"/></svg>Entrenamiento</h3><span class="etiqueta" id="eEntreno">—</span>
+          <button class="btn chico" id="bEntRegistro" title="Sesiones con fecha y la ruta con la que se alimenta el dataset de la red neuronal"><svg class="ic"><use href="#i-lista"/></svg>Registro</button></div>
         <div class="segmento ent-tabs" id="entTabs" role="tablist">
           <button data-tab="entrenar" class="on" role="tab">Entrenar</button><button data-tab="guardados" role="tab">Guardados <span class="ent-n" id="entNGuard"></span></button>
         </div>
@@ -500,6 +501,14 @@
     <div class="guia" id="unirTexto"></div>
     <div class="botones"><button class="btn" id="bUnirParar">Cancelar la unión</button>
       <button class="btn" id="bUnirCerrar" hidden>Cerrar</button><button class="btn primario" id="bUnirVer" hidden>Ver el mapa unido</button></div>
+  </div>
+</div>
+<div class="velo" id="entRegVentana" hidden>
+  <div class="dialogo ent-reg" role="dialog" aria-modal="true" aria-labelledby="entRegTitulo">
+    <div class="t-cab"><h3 id="entRegTitulo"><svg class="ic"><use href="#i-lista"/></svg>Registro del entrenamiento</h3>
+      <button class="icono-btn" id="bEntRegCerrar" aria-label="Cerrar"><svg class="ic"><use href="#i-x"/></svg></button></div>
+    <p class="sim-nota">Cada sesión genera el dataset (escaneos del LIDAR, órdenes y posiciones de cada recorrido) con el que se alimentará la red neuronal.</p>
+    <div id="entRegCuerpo"></div>
   </div>
 </div>
 <div class="velo" id="velo" hidden>
