@@ -311,6 +311,7 @@ def prueba(trabajo):
     estados = {}
     # dataset: un escaneo por vuelta del LIDAR y una decisión por ciclo, con la pose real (lo que el robot no sabe)
     ds_scan_t, ds_scan, ds_dec = [], [], []
+    traza, t_traza = [], -1.0           # pose cada 0.2 s: la consola repite el recorrido en el 3D
     while t < dur:
         if t - t_scan >= 1 / 7:
             d = m.rayos(robot.x, robot.y, robot.th, angulos, rmax=8.0, t=t)
@@ -337,6 +338,9 @@ def prueba(trabajo):
         while pendientes and pendientes[0][0] <= t:
             _, cmd, vel = pendientes.pop(0)
             robot.mandar(cmd, vel)
+        if t - t_traza >= 0.2:
+            t_traza = t
+            traza.append([round(t, 2), round(robot.x, 3), round(robot.y, 3), round(robot.th, 3)])
         antes = (robot.x, robot.y, robot.th)
         robot.avanzar(dt)
         if m.choca(robot.x, robot.y, robot.th, robot_m["largo"], robot_m["ancho"], t):
@@ -350,7 +354,8 @@ def prueba(trabajo):
         t += dt
     res = dict(ruta=ruta["id"], llego=llego, t=round(t_llego if llego else t, 1), choques=choques,
                roces_s=round(cerca * dt, 2), recorrido=round(robot.recorrido, 2), largo=round(largo_m, 2),
-               atascado=estados.get("ATASCADO", 0) > 0)
+               atascado=estados.get("ATASCADO", 0) > 0,
+               traza=traza + [[round(t, 2), round(robot.x, 3), round(robot.y, 3), round(robot.th, 3)]])
     if archivo:
         dec = np.array(ds_dec, np.float32).reshape(-1, 10)
         tmp = archivo + ".tmp.npz"
@@ -472,7 +477,7 @@ def main():
                 nombres.append(nombre_r)
                 archivo = os.path.join(ds_dir, "recorridos", nombre_r + ".npz") if ds_dir else None
                 trabajos.append((vi, (base, cfg_d, r, int(a.semilla * 100003 + r["id"] * 1009 + p * 7), robot_m, archivo)))  # misma semilla para todas las variantes: comparación justa
-    hechos, mejor, filas, recientes = 0, None, [], []
+    hechos, mejor, filas, recientes, ultima = 0, None, [], [], None
     registrar_sesion(sesion=sesion, evento="empieza", inicio=time.strftime("%Y-%m-%d %H:%M:%S"), mapa=base,
                      mapa_nombre=info.get("nombre", base), variantes=len(lista), pruebas=a.pruebas, rutas=len(rutas),
                      total=total, dataset=os.path.relpath(ds_dir, RAIZ) if ds_dir else None)
@@ -491,6 +496,9 @@ def main():
             r_ = rutas[res_p["ruta"]]
             filas.append([nombres[k], vi + 1, r_["desde"], r_["hasta"], lista[vi]["vel"], int(res_p["llego"]), res_p["choques"],
                           res_p["roces_s"], res_p["t"], res_p["recorrido"], res_p["largo"], int(res_p["atascado"])])
+            ultima = dict(archivo=nombres[k], ruta=f"{r_['desde']} → {r_['hasta']}", variante=vi + 1, vel=lista[vi]["vel"],
+                          llego=res_p["llego"], choques=res_p["choques"], camino=[[round(x, 2), round(y, 2)] for x, y in simplificar(r_["camino"])],
+                          traza=res_p.pop("traza"))
             recientes = ([dict(hora=time.strftime("%H:%M:%S"), archivo=nombres[k], ruta=f"{r_['desde']} → {r_['hasta']}",
                                variante=vi + 1, llego=res_p["llego"], choques=res_p["choques"], t=res_p["t"])] + recientes)[:25]
             hechos += 1
@@ -499,9 +507,9 @@ def main():
                 if mejor is None or (q["choques"] == 0 and (mejor[1]["choques"] > 0 or q["nota"] > mejor[1]["nota"])):
                     mejor = (vi, q)
                 print(f"  variante {vi + 1:2d}/{len(lista)}: nota {q['nota']:6.1f} · llega {q['exito'] * 100:3.0f} % · choques {q['choques']} · roces {q['roces_s']} s · vel {lista[vi]['vel']} %", flush=True)
-            if hechos % 3 == 0 or hechos == total:
+            if True:                      # cada recorrido: la consola repite el último en el 3D
                 avance(estado="entrenando", mapa=base, sesion=sesion, avance=round(hechos / total, 3), hechos=hechos, total=total,
-                       en_curso=en_curso(hechos), recientes=recientes,
+                       en_curso=en_curso(hechos), recientes=recientes, ultima=ultima,
                        mejor=mejor and dict(variante=mejor[0], **mejor[1]),
                        texto=f"Recorrido {hechos} de {total}", segundos=round(time.time() - t0))
     notas = {vi: calificar(rs) for vi, rs in resultados.items()}

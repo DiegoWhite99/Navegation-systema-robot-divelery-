@@ -172,7 +172,10 @@
   // pestaña «Guardados»: entrenamientos guardados sin el robot y «Aceptar y enlazar»
   let tabEnt = 'entrenar', guard = null, tGuard = 0, guardSel = '';
   let avisadoFallo = 0;
-  let regAbierto = false, tReg = 0;  // ventana «Registro»           // el aviso de un entrenamiento que falló sale una sola vez
+  let regAbierto = false, tReg = 0;  // ventana «Registro»
+  // mientras entrena: el robot virtual repite (a REPRO_X) el último recorrido que terminó el agente
+  const REPRO_X = 4;
+  let repro = null, reproSig = null, reproVisto = '';           // el aviso de un entrenamiento que falló sale una sola vez
   let infla = null, alcanzable = null;
 
   // ---------------------------------------------------------------- WebGL
@@ -443,6 +446,7 @@
     return [v, Math.max(-2, Math.min(2, 2.2 * err))];
   }
   function paso(dt) {
+    if (repro) { pasoRepro(dt); return; }
     const [vt, wt] = seguirPlan();
     const k = 1 - Math.exp(-dt / 0.22);                    // inercia (~0.2 s, como el retardo del agente)
     robot.v += (vt - robot.v) * k; robot.w += (wt - robot.w) * k;
@@ -610,7 +614,8 @@
       g.strokeStyle = r.aprobada ? 'rgba(34,197,94,.55)' : 'rgba(239,68,68,.55)'; g.lineWidth = 0.025; g.setLineDash([0.08, 0.06]);
       g.beginPath(); r.puntos.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.stroke(); g.setLineDash([]);
     }
-    if (plan) { g.strokeStyle = 'rgba(167,139,250,.95)'; g.lineWidth = 0.06; g.lineJoin = 'round'; g.beginPath(); g.moveTo(robot.x, robot.y); for (const q of plan.pts.slice(plan.i)) g.lineTo(q[0], q[1]); g.stroke(); }
+    const pc = plan ? [[robot.x, robot.y], ...plan.pts.slice(plan.i)] : repro && repro.camino ? repro.camino : null;
+    if (pc) { g.strokeStyle = 'rgba(167,139,250,.95)'; g.lineWidth = 0.06; g.lineJoin = 'round'; g.beginPath(); g.moveTo(pc[0][0], pc[0][1]); for (const q of pc) g.lineTo(q[0], q[1]); g.stroke(); }
     if (meta) { g.fillStyle = 'rgba(124,58,237,.45)'; g.beginPath(); g.arc(meta[0], meta[1], 0.16 * (1 + 0.08 * Math.sin(t / 220)), 0, 7); g.fill(); }
     g.setTransform(...afin(1, 0, 0, 0.41));
     if (verLidar && rayos.length) {
@@ -689,6 +694,7 @@
     $('simChoques').parentElement.classList.toggle('mal', choques > 0);
     let txt = estadoTxt;
     if (plan) { const u = plan.pts[plan.pts.length - 1]; txt = `Yendo a ${plan.nombre} · ${Math.hypot(u[0] - robot.x, u[1] - robot.y).toFixed(1)} m`; }
+    else if (repro) txt = `Entrenando · ${repro.ruta} · variante ${repro.variante} · ${repro.vel} % · ×${REPRO_X}`;
     $('simEstado').textContent = txt;
     const frente = rayos.filter(r => Math.abs(angNorm(r[0])) < 0.35 && r[2]).reduce((m, r) => Math.min(m, r[1]), 99);
     $('simFrente').textContent = frente < 99 ? frente.toFixed(2) + ' m' : 'libre';
@@ -839,6 +845,11 @@
     if (base !== selBase || !r || r.error) { if (r && r.error === 'no existe') { ent = {falta: true}; pintarEntreno(); } return; }
     const antes = ent && ent.resultado && ent.resultado.fecha, termino = ent && ent.corriendo && !r.corriendo;
     ent = r;
+    const ul = r.avance && r.avance.ultima;
+    if (r.corriendo && ul && ul.archivo !== reproVisto && ul.traza && ul.traza.length > 1) {
+      reproVisto = ul.archivo;
+      if (repro) reproSig = ul; else iniciarRepro(ul);
+    }
     if ((r.resultado && r.resultado.fecha) !== antes) armarRutas();
     if (termino && r.avance) avisar(r.avance.texto || 'Terminó el entrenamiento.', r.avance.estado === 'listo' ? 'ok' : 'aviso');
     pintarEntreno();
@@ -863,7 +874,37 @@
     avisar('Entrenando en el simulador: el robot real no se mueve.', 'ok');
     tEnt = 0;
   }
+  function iniciarRepro(ul) {
+    if (!mundo || !selBase || (ent && ent.avance && ent.avance.mapa !== selBase)) return;
+    cola = []; cancelarPlan();
+    const p = ul.traza[0], n = entregas;
+    ponerRobot(p[1], p[2], p[3]);
+    entregas = n;                     // «Rutas» cuenta los recorridos repetidos en esta visita
+    cam.tx = p[1]; cam.ty = p[2];
+    repro = {...ul, tr: 0, i: 0, fin: ul.traza[ul.traza.length - 1][0]};
+    if (ul.camino && ul.camino.length > 1) dibujarPlan(ul.camino);
+  }
+  // avanza la repetición: la pose sale de la traza (interpolada), no de la física del navegador
+  function pasoRepro(dt) {
+    const tz = repro.traza;
+    repro.tr += dt * REPRO_X;
+    while (repro.i < tz.length - 2 && tz[repro.i + 1][0] <= repro.tr) repro.i++;
+    const a = tz[repro.i], b = tz[Math.min(repro.i + 1, tz.length - 1)], u = b[0] > a[0] ? Math.min(1, Math.max(0, (repro.tr - a[0]) / (b[0] - a[0]))) : 1;
+    const x = a[1] + (b[1] - a[1]) * u, y = a[2] + (b[2] - a[2]) * u, th = a[3] + angNorm(b[3] - a[3]) * u;
+    const d = Math.hypot(x - robot.x, y - robot.y);
+    robot.v = dt > 0 ? d / dt / REPRO_X : 0; robot.w = 0;
+    recorrido += d; robot.x = x; robot.y = y; robot.th = angNorm(th);
+    const q = rastro[rastro.length - 1];
+    if (Math.hypot(x - q[0], y - q[1]) > 0.05) { rastro.push([x, y]); if (rastro.length > 4000) rastro.shift(); rastroSucio = true; }
+    if (repro.tr >= repro.fin) {
+      entregas++; choques = repro.choques || 0;
+      estadoTxt = `${repro.llego ? 'Llegó' : 'No llegó'}: ${repro.ruta}`;
+      repro = null; meta = null; if (caminoBuf) caminoBuf.n = 0; if (metaBuf) metaBuf.n = 0;
+      if (reproSig) { const sig = reproSig; reproSig = null; iniciarRepro(sig); }
+    }
+  }
   function recorrerRuta(k, enCola) {
+    repro = null; reproSig = null;
     const r = rutasApr[k];
     if (!r || !mundo) return;
     if (!enCola) cola = [];
@@ -1089,7 +1130,7 @@
     return true;
   }
 
-  window.SimPrueba = {n: () => ({ms: msCuadro, paredes: paredes.length, tris: mallas.robot ? mallas.robot.n / 3 : 0, gl: !!gl}), irA: (x, y) => irA(x, y, 'prueba'), ruta: k => recorrerRuta(k), todas: () => recorrerTodas(), ent: () => ent, estado: () => ({robot: {...robot}, plan: !!plan, entregas, choques, mundo: mundo && {w: mundo.w, h: mundo.h, navegable: mundo.navegable}}), azar: entregaAzar, cam: ponerCam};
+  window.SimPrueba = {n: () => ({ms: msCuadro, paredes: paredes.length, tris: mallas.robot ? mallas.robot.n / 3 : 0, gl: !!gl}), irA: (x, y) => irA(x, y, 'prueba'), ruta: k => recorrerRuta(k), todas: () => recorrerTodas(), ent: () => ent, repro: () => repro && {archivo: repro.archivo, tr: repro.tr, fin: repro.fin}, estado: () => ({robot: {...robot}, plan: !!plan, entregas, choques, mundo: mundo && {w: mundo.w, h: mundo.h, navegable: mundo.navegable}}), azar: entregaAzar, cam: ponerCam};
   registrar('simulador', {
     async entrar(arg) {
       if (!preparar()) return;

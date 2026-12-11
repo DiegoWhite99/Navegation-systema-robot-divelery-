@@ -675,3 +675,6 @@ html[data-tema="oscuro"] .insignia.d3{background:#0c2a3d;color:#7dd3fc}
 .ent-reg-ses .n b{white-space:normal}
 .ent-reg-ses .ruta-ds{font-family:ui-monospace,monospace;font-size:11px;overflow-wrap:anywhere}
 @media (max-width:520px){.ent-reg-tabla>div{grid-template-columns:56px minmax(0,1fr) 70px}.ent-reg-tabla>div>span:nth-child(3),.ent-reg-tabla>div>span:nth-child(5){display:none}}
+.sim-entreno .t-cab{gap:6px}
+.sim-entreno .t-cab h3{flex:1;min-width:0}
+@container (max-width:340px){#bEntRegistro span{display:none} #bEntRegistro{padding-inline:8px}}
