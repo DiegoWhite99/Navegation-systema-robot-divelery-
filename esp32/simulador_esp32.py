@@ -50,7 +50,7 @@ WATCHDOG_S = 0.5
 class Simulador:
     def __init__(self, args):
         self.a = args
-        for k in ("motor_invertido", "hall_invertido", "hall_muerto"):     # "izq,der" -> {"izq", "der"}
+        for k in ("motor_invertido", "hall_invertido", "hall_muerto", "hall_fase_muerta"):  # "izq,der" -> {"izq", "der"}
             setattr(args, k, {x.strip() for x in getattr(args, k).split(",") if x.strip()})
         self.fd_serie = None
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -65,6 +65,7 @@ class Simulador:
         self.ultimo_move = ""
         self.yaw = 0.0
         self.odo_izq = self.odo_der = 0.0
+        self.raw = {"izq": 3, "der": 5}
         self.clave = bytes.fromhex(args.clave) if args.clave else b""
         self.ses, self.ult, self.malas, self.t_rechazo = "", 0, 0, 0.0
         self._nueva_sesion()
@@ -151,10 +152,21 @@ class Simulador:
                     izq, der = {"FWD": (1, 1), "REV": (-1, -1), "LEFT": (1 / 3, 1), "RIGHT": (1, 1 / 3),
                                 "ROTL": (-1, 1), "ROTR": (1, -1)}.get(self.modo, (0, 0))
                     paso = self.vel / 10.0                   # pulsos cada 20 ms (≈ 100 a 20 % en 1 s)
-                    self.odo_izq += self._pulsos("izq", izq * paso)
-                    self.odo_der += self._pulsos("der", der * paso)
+                    for lado, g in (("izq", izq), ("der", der)):
+                        dp = self._pulsos(lado, g * paso)
+                        setattr(self, f"odo_{lado}", getattr(self, f"odo_{lado}") + dp)
+                        if dp:                       # gira: el Hall pasa por sus 6 estados
+                            self.raw[lado] = self._crudo(lado, random.choice((1, 2, 3, 4, 5, 6)))
                     if not self.a.en_aire:
                         self.yaw += {"LEFT": 0.4, "RIGHT": -0.4, "ROTL": 1.2, "ROTR": -1.2}.get(self.modo, 0.0)
+
+    def _crudo(self, lado, estado):
+        """Estado Hall crudo (A<<2 | B<<1 | C); una fase muerta queda en 1 (el pull-up)."""
+        for item in self.a.hall_fase_muerta:
+            l, _, fase = item.partition(":")
+            if l == lado and fase in ("A", "B", "C"):
+                estado |= {"A": 4, "B": 2, "C": 1}[fase]
+        return estado
 
     def _pulsos(self, lado, giro):
         """Lo que cuenta el sensor Hall de una rueda que el firmware manda a girar `giro`."""
@@ -171,7 +183,8 @@ class Simulador:
              "distObj": 0.0, "frecIzq": 0.0, "frecDer": 0.0, "odoIzq": izq,
              "odoDer": der, "pwmIzq": self.vel * 6, "pwmDer": self.vel * 6, "dirIzq": 0,
              "dirDer": 0, "okIzq": "izq" not in self.a.hall_muerto, "okDer": "der" not in self.a.hall_muerto,
-             "rawIzq": 0 if "izq" in self.a.hall_muerto else 3, "rawDer": 0 if "der" in self.a.hall_muerto else 5,
+             "rawIzq": 0 if "izq" in self.a.hall_muerto else self.raw["izq"],
+             "rawDer": 0 if "der" in self.a.hall_muerto else self.raw["der"],
              "imuOk": not self.a.sin_imu, "yawAct": round(self.yaw, 1), "yawObj": 0.0, "errYaw": 0.0,
              "syncOn": True, "invYaw": True, "syncEst": "simulada", "adjPwm": 0}
         if not self.a.v1:
@@ -318,6 +331,7 @@ if __name__ == "__main__":
     p.add_argument("--motor-invertido", default="", help="izq, der o izq,der: gira al revés de lo mandado")
     p.add_argument("--hall-invertido", default="", help="izq, der o izq,der: el sensor cuenta al revés")
     p.add_argument("--hall-muerto", default="", help="izq, der o izq,der: el sensor no da pulsos")
+    p.add_argument("--hall-fase-muerta", default="", help="lado:fase (p. ej. der:B o izq:A,der:B): esa fase del Hall queda en 1")
     p.add_argument("--sin-imu", action="store_true", help="sin MPU6050")
     p.add_argument("--en-aire", action="store_true", help="ruedas en el aire: el cuerpo no gira")
     p.add_argument("--retardo", type=float, default=2.0, help="ms de retardo de cada respuesta")

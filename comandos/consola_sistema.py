@@ -332,6 +332,115 @@ def borrar_mapa(base, ocupados=()):
     return True, f"Mapa movido a la papelera ({len(archivos)} archivos)."
 
 
+MEDIR_PY = os.path.join(AQUI, "medir_mapa.py")
+GRILLA_MAX_CELDAS = 420          # lado máximo de la grilla que se manda al simulador
+_lock_medir = threading.Lock()
+
+
+def medir_mapa(base):
+    """Mide el área y califica el mapa (medir_mapa.py, proceso aparte con nice; 2–30 s)."""
+    if not BASE_RE.match(base or ""):
+        return {"ok": False, "error": "Ese mapa no existe."}
+    if not _lock_medir.acquire(blocking=False):
+        return {"ok": False, "error": "Ya se está midiendo un mapa: espera unos segundos."}
+    try:
+        r = subprocess.run(["nice", "-n", "10", "python3", MEDIR_PY, base], capture_output=True,
+                           text=True, timeout=240)
+        lineas = [l for l in r.stdout.splitlines() if l.startswith("{")]
+        if not lineas:
+            return {"ok": False, "error": "No se pudo medir: " + ((r.stderr or "").strip().splitlines() or ["sin salida"])[-1][:200]}
+        return json.loads(lineas[-1])
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "La medición tardó demasiado."}
+    except (OSError, ValueError) as e:
+        return {"ok": False, "error": str(e)[:200]}
+    finally:
+        _lock_medir.release()
+
+
+def _yaml_grilla(base):
+    carpeta = carpeta_mapa(base)
+    if base.startswith("mapa2d_"):
+        return os.path.join(carpeta, base + ".yaml")
+    return os.path.join(carpeta, base + "_ruta.yaml")
+
+
+def _medidas_robot():
+    d = {"ancho": 0.46, "largo": 0.34}
+    conf = leer_conf()
+    for k in ("ancho", "largo"):
+        try:
+            v = float(conf.get("ROBOT_" + k.upper(), d[k]))
+            if 0.1 <= v <= 1.5:
+                d[k] = v
+        except (TypeError, ValueError):
+            pass
+    return d
+
+
+def grilla_mapa(base):
+    """Grilla de ocupación de un mapa para el simulador de la consola: celdas 0 = libre, 1 = ocupado,
+    2 = sin ver, fila 0 en la y mínima, en base64. Con más de GRILLA_MAX_CELDAS por lado se junta
+    (una celda ocupada gana). Los 3D usan el plano de navegación (_ruta.yaml); si no lo tienen, se
+    hace con «Medir» (medir_mapa.py)."""
+    if not BASE_RE.match(base or ""):
+        return None
+    yaml = _yaml_grilla(base)
+    if not os.path.exists(yaml):
+        return {"ok": False, "falta": True,
+                "error": "Este mapa todavía no tiene plano de navegación: usa «Medir y calificar» en Mapas."}
+    import base64
+    import numpy as np
+    try:
+        with open(yaml, encoding="utf-8") as f:
+            texto = f.read()
+        nombre = re.search(r"^image:\s*(.+)$", texto, re.M).group(1).strip()
+        res = float(re.search(r"^resolution:\s*([\d.eE+-]+)", texto, re.M).group(1))
+        org = [float(v) for v in re.search(r"^origin:\s*\[([^\]]+)\]", texto, re.M).group(1).split(",")[:2]]
+        with open(os.path.join(os.path.dirname(yaml), os.path.basename(nombre)), "rb") as f:
+            crudo = f.read()
+        # PGM binario (P5): cabecera de texto con comentarios opcionales
+        campos, i = [], 0
+        while len(campos) < 4:
+            while crudo[i:i + 1].isspace():
+                i += 1
+            if crudo[i:i + 1] == b"#":
+                i = crudo.index(b"\n", i) + 1
+                continue
+            j = i
+            while not crudo[j:j + 1].isspace():
+                j += 1
+            campos.append(crudo[i:j])
+            i = j
+        if campos[0] != b"P5":
+            raise ValueError("formato de imagen no soportado")
+        w, h, maxv = int(campos[1]), int(campos[2]), int(campos[3])
+        img = np.frombuffer(crudo, np.uint8, w * h, i + 1).reshape(h, w)[::-1]   # fila 0 = y mínima
+        p = (255.0 - img.astype(np.float32)) * (255.0 / max(maxv, 1)) / 255.0
+        g = np.full((h, w), 2, np.uint8)
+        g[p < 0.196 - 1e-6] = 0
+        g[p > 0.65] = 1
+    except (OSError, ValueError, AttributeError, IndexError) as e:
+        return {"ok": False, "error": f"No pude leer el plano del mapa: {e}"}
+    paso = max(1, -(-max(w, h) // GRILLA_MAX_CELDAS))
+    if paso > 1:
+        H, W = -(-h // paso) * paso, -(-w // paso) * paso
+        gg = np.full((H, W), 2, np.uint8)
+        gg[:h, :w] = g
+        b = gg.reshape(H // paso, paso, W // paso, paso)
+        ocup = (b == 1).any(axis=(1, 3))
+        libre = (b == 0).sum(axis=(1, 3)) * 2 >= paso * paso
+        g = np.where(ocup, 1, np.where(libre, 0, 2)).astype(np.uint8)
+        h, w, res = g.shape[0], g.shape[1], res * paso
+    info = (info_mapa(base) or {}).get("info", {})
+    return {"ok": True, "base": base, "nombre": info.get("nombre", base), "res": res, "origen": org,
+            "w": int(w), "h": int(h), "celdas": base64.b64encode(np.ascontiguousarray(g).tobytes()).decode(),
+            "lugares": [{"nombre": str(l.get("nombre", "")), "x": float(l["x"]), "y": float(l["y"])}
+                        for l in info.get("lugares", []) if isinstance(l, dict) and "x" in l and "y" in l],
+            "robot": _medidas_robot(), "medicion": info.get("medicion"),
+            "calificacion": info.get("calificacion")}
+
+
 # ------------------------------------------------------------------ ajustes de la consola
 def ajustes():
     try:

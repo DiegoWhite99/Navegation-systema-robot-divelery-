@@ -234,7 +234,7 @@ addEventListener('keydown', e => {
   if (k === ' ') { Manejo.parar('estop'); e.preventDefault(); return; }
   if (RD.pagina !== 'cockpit') return;
   if (TECLAS[k]) { Manejo.teclas.add(TECLAS[k]); Manejo.pintar(); e.preventDefault(); }
-  else if (k === '1' || k === '2' || k === '3') Manejo.ponerVel({1: 20, 2: 35, 3: 50}[k]);
+  else if (k === '1' || k === '2' || k === '3' || k === '4') Manejo.ponerVel({1: 20, 2: 35, 3: 50, 4: 80}[k]);
 });
 addEventListener('keyup', e => { const k = TECLAS[(e.key || '').toLowerCase()]; if (k) { Manejo.teclas.delete(k); Manejo.pintar(); } });
 addEventListener('blur', () => { if (Manejo.manejando || Manejo.teclas.size) Manejo.parar('foco'); });

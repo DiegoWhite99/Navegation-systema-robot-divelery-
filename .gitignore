@@ -23,6 +23,7 @@ YDLidar-SDK/
 # Datos pesados
 vision/modelos/
 mapas/
+datasets/
 
 # Configuración local
 .claude/settings.local.json

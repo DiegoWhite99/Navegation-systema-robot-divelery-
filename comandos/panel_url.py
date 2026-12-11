@@ -5,7 +5,8 @@
   /            la consola (comandos/consola_web/): Cockpit, Mapas, Salud, Calibrar, Ajustes
   /api/...     la API de los motores y del mapeo (robot_web.py, que solo escucha dentro de la Orin):
                este servicio la pasa tal cual, solo con la sesión iniciada
-  /sistema/... salud de la Orin, redes WiFi, mapas (información y papelera), ajustes y clave
+  /sistema/... salud de la Orin, redes WiFi, mapas (información, papelera, medir y calificar, grilla
+               para el simulador), ajustes y clave
                (consola_sistema.py)
 Con PANEL_URL_CLAVE=no en robot.conf abre sin clave (pruebas); si no, nada queda abierto sin la clave. Servicio de usuario robot-panel-url (lo instala
 comandos/instalar_panel_url.sh).
@@ -415,6 +416,11 @@ class Manejador(BaseHTTPRequestHandler):
             return self._json(consola_sistema.salud())
         if que == "wifi":
             return self._json(consola_sistema.redes_wifi())
+        if que.startswith("mapa/") and que.endswith("/grilla"):
+            g = consola_sistema.grilla_mapa(que[len("mapa/"):-len("/grilla")])
+            if g is None:
+                return self._json({"error": "Ese mapa no existe."}, 404)
+            return self._json(g, 200 if g.get("ok") else 409)
         if que.startswith("mapa/"):
             info = consola_sistema.info_mapa(que[len("mapa/"):])
             return self._json(info) if info else self._json({"error": "Ese mapa no existe."}, 404)
@@ -566,6 +572,9 @@ class Manejador(BaseHTTPRequestHandler):
             if ok:
                 log(f"Mapa {m.group(1)} a la papelera (desde {self.client_address[0]}).")
             return self._json({"ok": ok, "texto" if ok else "error": texto})
+        m = re.fullmatch(r"mapa/([a-z0-9_]+)/medir", que)
+        if m:
+            return self._json(consola_sistema.medir_mapa(m.group(1)))
         self._json({"error": "no existe"}, 404)
 
 class Servidor(ThreadingHTTPServer):

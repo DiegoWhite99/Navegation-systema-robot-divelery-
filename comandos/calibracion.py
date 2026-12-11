@@ -8,6 +8,7 @@ orden de una persona (STOP, una tecla, cambiar de ventana) corta la prueba al in
   revision()                  la misma revisión que el comando `calibration` (solo mira)
   medidas() / guardar_medidas()   medidas del robot en robot.conf (las usa el agente de Explorar)
   probar_ruedas()             adelante, atrás y giro en el sitio: cuánto contó el sensor de cada rueda
+  calificar_ruedas(medida)    nota de A a F por rueda: pulsos, sentido, pareja y las 3 fases de cada Hall
   veredicto_ruedas(vio)       con lo que la persona vio girar: qué está bien y qué cambiar en el firmware
   probar_imu()                la recalibra con el robot quieto y revisa que responda
   medir_enlace()              mide el enlace con la ESP32 (en un hilo) y da el veredicto (meta < 1 s)
@@ -43,6 +44,11 @@ ORDEN_ENLACE = {"ok": 0, "lento": 1, "caido": 2}
 NIVELES = ("ok", "aviso", "mal")
 LADOS = {"izq": ("izquierda", "IZQ", "IO8, IO9 e IO10"), "der": ("derecha", "DER", "IO11, IO12 e IO13")}
 OPUESTO = {"LOW": "HIGH", "HIGH": "LOW", "true": "false", "false": "true"}
+# Fases de cada sensor Hall en el estado crudo de STATUS (rawIzq/rawDer = A<<2 | B<<1 | C)
+FASES_HALL = {"izq": (("A", "IO8"), ("B", "IO9"), ("C", "IO10")),
+              "der": (("A", "IO11"), ("B", "IO12"), ("C", "IO13"))}
+MIN_MUESTRAS_HALL = 12     # lecturas crudas moviéndose para juzgar las fases
+NOTAS = (("A", 90), ("B", 75), ("C", 60), ("D", 40), ("F", 0))   # nota de la prueba de ruedas
 CARGAR = "cd ~/Documents/ROS/esp32 && ./cargar_esp32.sh wifi   (con el robot detenido)"
 
 
@@ -195,6 +201,88 @@ def diagnosticar_ruedas(medida, vio, constantes=None):
             texto += (" Cambia en esp32/robot_motores/robot_motores.ino: " + "; ".join(cambios)
                       + f". Luego carga el firmware: {CARGAR}. No cambies INVERTIR_ADELANTE en el puente.")
     return {"nivel": nivel, "texto": texto, "ruedas": ruedas, "cambios": cambios, "avisos": avisos}
+
+
+def _nota(puntos):
+    return next(n for n, minimo in NOTAS if puntos >= minimo)
+
+
+def calificar_ruedas(medida):
+    """Nota de A a F por rueda y del conjunto, sin preguntarle nada a la persona: con los pulsos de
+    cada movimiento y los estados Hall crudos (rawIzq/rawDer) que se vieron moviendo. A 20 % los Hall
+    cambian mucho más rápido que la telemetría (10/s), así que cada muestra cae en un estado casi al
+    azar: una fase que nunca cambia está muerta (o su cable), no es mala suerte; y los estados 0 y 7
+    no existen en un motor sano (con una fase fija aparecen ~1 de cada 6 muestras)."""
+    pr = medida.get("pruebas") or {}
+    crudos = medida.get("hall_crudos") or {}
+    ruedas = {}
+    for lado, (nombre, _, _) in LADOS.items():
+        puntos, motivos = 100, []
+        fwd = (pr.get("FWD") or {}).get(lado, 0)
+        if _signo(fwd) == 0:
+            puntos, motivos = 0, [f"no contó pulsos yendo adelante ({_pulsos(fwd)})"]
+        else:
+            esperado = {"FWD": 1, "REV": -1, "ROTL": -1 if lado == "izq" else 1}
+            for mov, s in esperado.items():
+                if mov not in pr:
+                    continue
+                n = pr[mov][lado]
+                if _signo(n) == 0:
+                    puntos -= 15
+                    motivos.append(f"en {mov} casi no contó ({_pulsos(n)}; menos de {UMBRAL_PULSOS} es "
+                                   "como si no se hubiera movido)")
+                elif _signo(n) != s:
+                    puntos -= 25
+                    motivos.append(f"en {mov} contó al revés ({_pulsos(n)}; debía ser {'positivo' if s > 0 else 'negativo'})")
+        vistos = [int(v) for v in crudos.get(lado, []) if isinstance(v, (int, float))]
+        fases = None
+        if len(vistos) >= MIN_MUESTRAS_HALL and len(set(vistos)) >= 2:
+            fases = {}
+            for bit, (fase, pin) in zip((2, 1, 0), FASES_HALL[lado]):
+                vals = sorted({(v >> bit) & 1 for v in vistos})
+                fases[fase] = vals
+                if len(vals) == 1:
+                    puntos = min(puntos, 20)
+                    motivos.append(f"la fase {fase} del Hall ({pin}) quedó siempre en {vals[0]}: "
+                                   "revisa ese cable, su soldadura y el sensor del motor")
+            malos = sum(v in (0, 7) for v in vistos) / len(vistos)
+            if malos > 0.10:
+                puntos -= 40
+                motivos.append(f"{malos:.0%} de las lecturas Hall fueron estados imposibles (0 o 7)")
+            elif malos > 0.03:
+                puntos -= 15
+                motivos.append(f"{malos:.0%} de las lecturas Hall fueron estados imposibles (0 o 7): ruido o un cable flojo")
+        elif _signo(fwd) != 0:
+            motivos.append("sin suficientes lecturas Hall crudas para revisar las fases")
+        ruedas[lado] = {"puntos": puntos, "motivos": motivos, "fases": fases, "muestras": len(vistos),
+                        "pulsos": {m: (pr.get(m) or {}).get(lado) for m in ("FWD", "REV", "ROTL") if m in pr}}
+    # parejas: yendo derecho las dos deberían contar casi lo mismo (si no, el firmware se desvía)
+    simetria = None
+    a, b = abs((pr.get("FWD") or {}).get("izq", 0)), abs((pr.get("FWD") or {}).get("der", 0))
+    if min(a, b) >= UMBRAL_PULSOS:
+        simetria = round(min(a, b) / max(a, b), 2)
+        menos = "izq" if a < b else "der"
+        for limite, castigo in ((0.6, 50), (0.75, 25), (0.9, 10)):
+            if simetria < limite:
+                ruedas[menos]["puntos"] -= castigo
+                ruedas[menos]["motivos"].append(
+                    f"contó {min(a, b)} pulsos y la otra {max(a, b)} (relación {simetria:.2f}; lo sano es más de 0.90)")
+                break
+    for r in ruedas.values():
+        r["puntos"] = max(0, r["puntos"])
+        r["nota"] = _nota(r["puntos"])
+    peor_p = min(r["puntos"] for r in ruedas.values())
+    nota = _nota(peor_p)
+    nivel = "ok" if nota in ("A", "B") else "aviso" if nota == "C" else "mal"
+    if nota == "A":
+        texto = "Ruedas y sensores Hall sanos: las tres fases de cada sensor cambian y las dos ruedas cuentan parejo."
+    else:
+        texto = " ".join(f"Rueda {LADOS[l][0]} ({r['nota']}): " + "; ".join(r["motivos"]) + "."
+                         for l, r in ruedas.items() if r["motivos"] and r["nota"] != "A")
+        if not texto:
+            texto = "Casi bien: " + " ".join("; ".join(r["motivos"]) for r in ruedas.values() if r["motivos"]) + "."
+    return {"nota": nota, "nivel": nivel, "puntos": peor_p, "texto": texto, "simetria": simetria,
+            "ruedas": ruedas}
 
 
 class Calibracion:
@@ -359,10 +447,12 @@ class Calibracion:
             return "La ESP32 no informa la odometría de las ruedas."
         return None
 
-    def _mover(self, direccion, segundos, vel):
-        """Repite la orden cada 0.1 s, como la página (si deja de llegar, el puente frena). Devuelve
+    def _mover(self, direccion, segundos, vel, crudos=None):
+        """Repite la orden cada 0.1 s, como la página (si deja de llegar, el puente frena). Si se da
+        `crudos` ({"izq": [], "der": []}), anota el estado Hall crudo de cada telemetría nueva. Devuelve
         None si terminó bien, o por qué se cortó."""
         fin = time.monotonic() + segundos
+        t_vista = self.puente.t_telemetria
         try:
             while time.monotonic() < fin:
                 if self.cortado.is_set():
@@ -370,6 +460,12 @@ class Calibracion:
                 if not self.puente.manejar(direccion, vel):
                     return "La ESP32 no aceptó la orden (¿enlace caído?). Prueba detenida."
                 time.sleep(0.1)
+                tel = self.puente.telemetria
+                if crudos is not None and self.puente.t_telemetria != t_vista and tel:
+                    t_vista = self.puente.t_telemetria
+                    for lado, k in (("izq", "rawIzq"), ("der", "rawDer")):
+                        if isinstance(tel.get(k), (int, float)) and not isinstance(tel.get(k), bool):
+                            crudos[lado].append(int(tel[k]))
             return None
         finally:
             self.puente.parar("calibración")
@@ -394,9 +490,9 @@ class Calibracion:
             inicio = self._telemetria(time.monotonic())
             if inicio is None:
                 return {"ok": False, "error": "La ESP32 dejó de mandar su estado."}
-            pruebas, antes = {}, inicio
+            pruebas, antes, crudos = {}, inicio, {"izq": [], "der": []}
             for direccion, segundos in secuencia:
-                corte = self._mover(direccion, segundos, vel)
+                corte = self._mover(direccion, segundos, vel, crudos)
                 if corte:
                     return {"ok": False, "error": corte}
                 time.sleep(0.6)                # que las ruedas terminen de parar
@@ -413,7 +509,15 @@ class Calibracion:
                 "t": time.time(), "vel": vel, "pruebas": pruebas, "gira_en_sitio": gira,
                 "sensores_ok": {"izq": bool(antes.get("okIzq")), "der": bool(antes.get("okDer"))},
                 "yaw_cambio": (round(float(y1) - float(y0), 1)
-                               if isinstance(y0, (int, float)) and isinstance(y1, (int, float)) else None)}
+                               if isinstance(y0, (int, float)) and isinstance(y1, (int, float)) else None),
+                "hall_crudos": crudos}
+            nota = calificar_ruedas(self.medida_ruedas)
+            self.medida_ruedas["calificacion"] = nota
+            # la nota queda guardada aunque la persona no conteste cómo vio girar las ruedas
+            self.guardar_resultado("ruedas_nota", nota["nivel"], nota["texto"],
+                                   {"nota": nota["nota"], "puntos": nota["puntos"], "simetria": nota["simetria"],
+                                    "ruedas": {l: {k: r[k] for k in ("nota", "puntos", "motivos", "fases", "pulsos")}
+                                               for l, r in nota["ruedas"].items()}})
             return {"ok": True, "medida": self.medida_ruedas}
         finally:
             self.puente.parar("calibración")

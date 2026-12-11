@@ -243,8 +243,17 @@ class MapaWeb(Node):
         W = int(min(max(ped.get("W", 900), 320), 1920))
         H = int(min(max(ped.get("H", 600), 240), 1200))
         modo = "calor" if ped.get("modo") == "calor" else "real"
+        # encuadre fijo que pide la consola (escala en px/m y centro x,y en el mapa): el mapa no se
+        # encoge de golpe cuando crece o RTAB-Map suma un pedazo lejos
+        escala, centro = ped.get("escala"), ped.get("centro")
+        try:
+            escala = float(escala) if escala is not None else None
+            centro = ([float(centro[0]), float(centro[1]), self.escena.z_piso]
+                      if isinstance(centro, (list, tuple)) and len(centro) == 2 else None)
+        except (TypeError, ValueError):
+            escala = centro = None
         img, m = vm.render(self.escena, float(ped.get("yaw", 45)), float(ped.get("pitch", 38)),
-                           W, H, zoom=float(ped.get("zoom", 1.0)), modo=modo)
+                           W, H, zoom=float(ped.get("zoom", 1.0)), modo=modo, escala=escala, centro_xyz=centro)
         ok, png = cv2.imencode(".png", cv2.cvtColor(img, cv2.COLOR_RGB2BGR))
         if ok:
             escribir(VISTA_PNG, png.tobytes())

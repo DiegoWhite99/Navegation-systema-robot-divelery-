@@ -5,6 +5,7 @@
   let mapas = [], sel = null, filtro = 'todos', infoSel = null, metaPlano = null, imgPlano = new Image();
   const vista = {modo: 'calor', yaw: 90, pitch: 90, zoom: 1};
   let pendiente = false, otra = false, urlVista = null;
+  let unirModo = false, marcados = new Set(), tUnion = null, unionVista = false;
 
   const fecha = c => { const t = String(c || '').replace('T', ' '); return t ? t.slice(0, 16) : '—'; };
   const fechaDeBase = b => { const m = /_(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})/.exec(b); return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : ''; };
@@ -17,17 +18,22 @@
   }
   function pintarLista() {
     const lista = mapas.filter(m => filtro === 'todos' || m.tipo === filtro);
-    $('listaMapas').innerHTML = lista.length ? lista.map(m => `
-      <div class="mapa-item${m.base === sel ? ' sel' : ''}" data-base="${esc(m.base)}">
-        <div class="fila"><b>${esc(m.nombre && m.nombre !== m.base ? m.nombre : 'Mapa ' + fechaDeBase(m.base))}</b>
-          <span class="insignia ${m.tipo === '3d' ? 'd3' : ''}">${m.tipo.toUpperCase()}</span></div>
+    $('listaMapas').innerHTML = lista.length ? lista.map(m => {
+      const marcable = m.tipo === '3d', marcado = unirModo && marcados.has(m.base);
+      const clase = unirModo ? (marcable ? (marcado ? ' marcado' : '') : ' apagado') : (m.base === sel ? ' sel' : '');
+      return `
+      <div class="mapa-item${clase}" data-base="${esc(m.base)}"${unirModo && !marcable ? ' title="Solo se unen mapas 3D de la cámara"' : ''}>
+        <div class="fila">${unirModo && marcable ? `<span class="marca">${ic('check')}</span>` : ''}${m.semaforo ? `<span class="punto ${SEM[m.semaforo] || ''}" title="Calidad ${esc(TXT_SEM[m.semaforo] || '')}${m.nota != null ? ' · ' + m.nota + '/100' : ''}"></span>` : ''}<b>${esc(m.nombre && m.nombre !== m.base ? m.nombre : 'Mapa ' + fechaDeBase(m.base))}</b>
+          ${m.unido ? '<span class="insignia unido">UNIDO</span>' : ''}<span class="insignia ${m.tipo === '3d' ? 'd3' : ''}">${m.tipo.toUpperCase()}</span></div>
         <div class="fila"><small>${esc(fechaDeBase(m.base))}${m.area_m2 ? ' · ' + m.area_m2 + ' m²' : ''} · ${m.lugares.length} ${m.lugares.length === 1 ? 'lugar' : 'lugares'}</small>
           <span style="flex:1"></span>
-          <div class="acciones"><button class="icono-btn borrar" data-borrar="${esc(m.base)}" title="Mover a la papelera">${ic('basura')}</button></div></div>
-      </div>`).join('')
+          ${unirModo ? '' : `<div class="acciones"><button class="icono-btn borrar" data-borrar="${esc(m.base)}" title="Mover a la papelera">${ic('basura')}</button></div>`}</div>
+      </div>`;
+    }).join('')
       : `<div class="vacio-txt">${mapas.length ? 'No hay mapas de este tipo.' : 'Todavía no hay mapas. Crea uno con «Empezar un mapa nuevo» o desde el Cockpit.'}</div>`;
     $$('#listaMapas .mapa-item').forEach(el => el.addEventListener('click', e => {
       if (e.target.closest('[data-borrar]')) return;
+      if (unirModo) return marcar(el.dataset.base);
       escoger(el.dataset.base);
     }));
     $$('#listaMapas [data-borrar]').forEach(b => b.addEventListener('click', () => borrar(b.dataset.borrar)));
@@ -57,8 +63,12 @@
   }
 
   // ---------------------------------------------------------------- detalles y calidad
+  const SEM = {verde: 'ok', amarillo: 'aviso', rojo: 'mal'}, TXT_SEM = {verde: 'Buena', amarillo: 'Regular', rojo: 'Mala'};
+  const NIVEL_SEM = {verde: '', amarillo: 'aviso', rojo: 'mal'};
   function calidad(m, info) {
     const q = info && info.info || {};
+    const k = q.calificacion;                          // medir_mapa.py: semáforo con nota 0–100
+    if (k && k.semaforo) return {nivel: NIVEL_SEM[k.semaforo], texto: TXT_SEM[k.semaforo], nota: k.nota, n: null};
     if (m.tipo === '2d') {
       const c = q.calidad2d || {}, area = c.area_m2 ?? m.area_m2;
       if (area == null) return {nivel: 'gris', texto: 'Sin datos de calidad', n: null};
@@ -74,22 +84,110 @@
     if (!m) { $('detalleCuerpo').innerHTML = '<div class="vacio-txt">Escoge un mapa de la lista.</div>'; return; }
     const q = calidad(m, infoSel), i = (infoSel && infoSel.info) || {}, c2 = i.calidad2d || {};
     $('detalleCuerpo').innerHTML = `
-      <div class="calidad-q ${q.nivel}"><span>Calidad</span><span>${esc(q.texto)}${q.n ? ` · ${q.n}/5` : ''}</span></div>
-      <dl class="pares">
-        <dt>Tipo</dt><dd>${m.tipo === '2d' ? '2D · LIDAR' : '3D · cámara'}</dd>
+      ${i.calificacion && i.calificacion.puntos ? semaforoHtml(i.calificacion)
+        : `<div class="calidad-q ${q.nivel}"><span>Calidad</span><span>${esc(q.texto)}${q.n ? ` · ${q.n}/5` : ''}</span></div>
+           ${m.tipo === '3d' || m.tipo === '2d' ? '<p class="cal-sin">Usa «Medir y calificar» para ver el semáforo punto por punto.</p>' : ''}`}
+      ${medidasHtml(i.medicion)}
+      ${recorridosHtml(i.union)}
+      <div class="sub">Datos del mapa</div>
+      <dl class="pares det">
+        <dt>Tipo</dt><dd>${m.tipo === '2d' ? '2D · LIDAR' : m.unido ? '3D · unido de ' + m.unido_de + ' mapas' : '3D · cámara'}</dd>
+        ${m.union ? `<dt>Recorridos conectados</dt><dd>${m.union.conectados ?? '?'} de ${m.union.recorridos}${m.union.todos_conectados ? '' : ' · faltan vistas en común'}</dd>` : ''}
+        ${m.ruta ? `<dt>Plano de navegación</dt><dd>celda ${Math.round((m.ruta.celda_m || 0) * 100)} cm</dd>` : ''}
         <dt>Creado</dt><dd>${esc(fechaDeBase(m.base))}</dd>
-        ${m.area_m2 != null ? `<dt>Área de piso</dt><dd>${m.area_m2} m²</dd>` : ''}
+        ${m.area_m2 != null && !i.medicion ? `<dt>Área de piso</dt><dd>${m.area_m2} m²</dd>` : ''}
         ${c2.recorrido_m != null ? `<dt>Recorrido</dt><dd>${fmt(c2.recorrido_m, 1)} m</dd>` : ''}
         ${c2.duracion_s != null ? `<dt>Duración</dt><dd>${duracion(c2.duracion_s)}</dd>` : ''}
         ${i.estado ? `<dt>Estado</dt><dd>${esc(i.estado)}</dd>` : ''}
+        ${i.unido_de && !(i.union && Array.isArray(i.union.detalle)) ? `<dt>Hecho con</dt><dd>${i.unido_de.map(u => esc(u.nombre && u.nombre !== u.base ? u.nombre : 'Mapa ' + fechaDeBase(u.base))).join(' · ')}</dd>` : ''}
         ${infoSel ? `<dt>Tamaño</dt><dd>${infoSel.tam_mb} MB · ${infoSel.archivos.length} archivos</dd>` : ''}
         <dt>Nombre interno</dt><dd><code>${esc(m.base)}</code></dd>
       </dl>
       <div class="sub">Lugares</div>
       <div class="lista">${m.lugares.length ? m.lugares.map((l, k) => `<div class="item"><span class="pin-n">${k + 1}</span><div class="n"><b>${esc(l.nombre)}</b><small>x ${fmt(l.x, 2)} · y ${fmt(l.y, 2)} m</small></div></div>`).join('')
         : '<div class="vacio-txt">Este mapa no tiene lugares marcados.</div>'}</div>
-      <div class="botones"><button class="btn chico" id="bBorrarSel">${ic('basura')}Mover a la papelera</button></div>`;
+      <div class="botones">
+        <button class="btn chico" id="bMedirSel" title="Mide el área y califica el mapa con el semáforo">${ic('regla')}<span>${i.medicion ? 'Volver a medir' : 'Medir y calificar'}</span></button>
+        <button class="btn chico" id="bSimularSel" title="Prueba este mapa con el robot en el simulador 3D (no mueve el robot real)">${ic('robot')}Simular</button>
+        <button class="btn chico" id="bBorrarSel">${ic('basura')}Mover a la papelera</button></div>`;
     $('bBorrarSel').addEventListener('click', () => borrar(m.base));
+    $('bMedirSel').addEventListener('click', () => medir(m.base));
+    $('bSimularSel').addEventListener('click', () => { location.hash = '#simulador/' + m.base; });
+  }
+  // calificación de medir_mapa.py: semáforo grande con la nota, lo que lo frena, qué mejorar (con su
+  // consejo, lo más grave primero) y lo que está bien en fichas chicas
+  function semaforoHtml(k) {
+    const cls = SEM[k.semaforo] || '', nota = Math.max(0, Math.min(100, +k.nota || 0));
+    const orden = {rojo: 0, amarillo: 1, verde: 2};
+    const puntos = k.puntos.slice().sort((a, b) => (orden[a.semaforo] ?? 3) - (orden[b.semaforo] ?? 3) || (b.peso || 0) - (a.peso || 0));
+    const mejorar = puntos.filter(p => p.semaforo !== 'verde'), bien = puntos.filter(p => p.semaforo === 'verde');
+    const pts = p => `${Math.round((p.puntaje || 0) * (p.peso || 0))} de ${p.peso} pts`;
+    const frena = k.semaforo !== 'verde' && Array.isArray(k.graves) && k.graves.length
+      ? `<p class="cal-frena">Lo que más le baja la nota: <b>${k.graves.map(esc).join('</b> y <b>')}</b>.</p>` : '';
+    return `
+      <div class="cal ${cls}">
+        <div class="cal-cab">
+          <div class="cal-luces" aria-hidden="true"><i class="r ${k.semaforo === 'rojo' ? 'on' : ''}"></i><i class="a ${k.semaforo === 'amarillo' ? 'on' : ''}"></i><i class="v ${k.semaforo === 'verde' ? 'on' : ''}"></i></div>
+          <div class="cal-nota"><small>Calidad del mapa</small><b>${esc(TXT_SEM[k.semaforo] || k.texto || '')}</b><span>${nota}<small>/100</small></span></div>
+          <div class="cal-escala" title="Rojo por debajo de 45, amarillo de 45 a 69, verde desde 70">
+            <div class="cal-barra" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${nota}" aria-label="Nota del mapa"><i style="width:${nota}%"></i></div>
+            <div class="cal-marcas"><span style="left:0;transform:none">0</span><span style="left:45%">45</span><span style="left:70%">70</span><span style="left:auto;right:0;transform:none">100</span></div>
+          </div>
+          ${frena}
+        </div>
+        ${mejorar.length ? `<div class="sub">Qué mejorar · ${mejorar.length}</div>
+        <div class="cal-puntos">${mejorar.map(p => `
+          <div class="cal-punto ${SEM[p.semaforo] || ''}">
+            <div class="cp-cab"><span class="punto ${SEM[p.semaforo] || ''}"></span><b>${esc(p.nombre)}</b><span class="cp-pts" title="Lo que aporta a la nota de 100">${pts(p)}</span></div>
+            <div class="cp-valor">${esc(p.valor)}</div>
+            <div class="cp-barra"><i style="width:${Math.round((p.puntaje || 0) * 100)}%"></i></div>
+            ${p.consejo ? `<p>${esc(p.consejo)}</p>` : ''}
+          </div>`).join('')}</div>` : ''}
+        ${bien.length ? `<div class="sub">Lo que está bien · ${bien.length}</div>
+        <div class="cal-bien">${bien.map(p => `
+          <div class="cal-ok" title="${esc(pts(p))}"><span class="punto ok"></span><div><b>${esc(p.nombre)}</b><small>${esc(p.valor)}</small></div></div>`).join('')}</div>` : ''}
+      </div>`;
+  }
+  function medidasHtml(d) {
+    if (!d) return '';
+    return `<div class="sub">Medidas</div>
+      <div class="cal-medidas">
+        <div><b>${fmt(d.area_libre_m2, 1)}</b><small>m² de piso libre</small></div>
+        <div><b>${fmt(d.area_navegable_m2, 1)}</b><small>m² donde cabe el robot</small></div>
+        <div><b>${fmt(d.area_total_m2, 1)}</b><small>m² del lugar</small></div>
+        <div><b>${fmt(d.largo_m, 1)} × ${fmt(d.ancho_m, 1)}</b><small>m de largo × ancho</small></div>
+      </div>
+      <dl class="pares det">
+        <dt>Obstáculos</dt><dd>${fmt(d.area_obstaculos_m2, 1)} m²</dd>
+        <dt>Piso conocido</dt><dd>${Math.round((d.cobertura || 0) * 100)} % del lugar</dd>
+        <dt>Zonas donde cabe</dt><dd>${d.zonas ?? '—'}${d.zonas > 1 ? ' · hay pasos donde no cabe' : ''}</dd>
+        ${d.recorrido_m != null ? `<dt>Recorrido</dt><dd>${fmt(d.recorrido_m, 1)} m</dd>` : ''}
+        <dt>Robot (con margen)</dt><dd>${Math.round((d.radio_robot_m || 0) * 200)} cm de ancho</dd>
+      </dl>`;
+  }
+  // recorridos de un mapa unido: plegados (son muchos); los que quedaron fuera abren la sección
+  function recorridosHtml(u) {
+    if (!u || !Array.isArray(u.detalle)) return '';
+    const sueltos = u.detalle.filter(r => !r.conectado).length;
+    return `<details class="cal-plegable"${sueltos ? ' open' : ''}><summary class="sub">Recorridos unidos · ${u.conectados} de ${u.recorridos}${sueltos ? ` · ${sueltos} fuera` : ''}</summary>
+      <div class="lista">${u.detalle.slice().sort((a, b) => (a.conectado ? 1 : 0) - (b.conectado ? 1 : 0)).map(r => `
+        <div class="item recorrido ${r.conectado ? '' : 'suelto'}"><span class="punto ${r.conectado ? 'ok' : 'mal'}"></span>
+          <div class="n"><b>${esc(r.nombre && r.nombre !== r.base ? r.nombre : 'Mapa ' + fechaDeBase(r.base))}</b>
+          <small>${r.conectado ? `${r.enlaces} enlaces${r.visto_m2 != null ? ` · ve ${fmt(r.visto_m2, 1)} m²` : ''}${r.solo_el_m2 ? ` · aporta ${fmt(r.solo_el_m2, 1)} m² propios` : ''}${r.comparte_pct ? ` · comparte ${r.comparte_pct} %` : ''}`
+            : 'quedó fuera: ' + esc(r.motivo || 'sin vistas en común con el resto')}</small></div></div>`).join('')}</div></details>`;
+  }
+  async function medir(base) {
+    const b = $('bMedirSel');
+    if (b) { b.disabled = true; b.querySelector('span').textContent = 'Midiendo…'; }
+    const r = await pedir(`/sistema/mapa/${base}/medir`, {});
+    if (r.error === 'no existe') avisar('Falta reiniciar la consola (systemctl --user restart robot-panel-url) para medir mapas.', 'mal');
+    else if (!r.ok) avisar(r.error || 'No se pudo medir.', 'mal');
+    else {
+      const k = r.calificacion;
+      avisar(`Calidad ${TXT_SEM[k.semaforo].toLowerCase()} (${k.nota}/100) · ${fmt(r.medicion.area_libre_m2, 1)} m² libres`, SEM[k.semaforo] === 'ok' ? 'ok' : SEM[k.semaforo]);
+    }
+    await cargar();
+    if (sel === base) { const x = await pedir('/sistema/mapa/' + base); if (sel === base && x && x.base) infoSel = x; pintarDetalle(); }
   }
 
   // ---------------------------------------------------------------- visor
@@ -168,6 +266,82 @@
     if (otra) pedirVista();
   }
 
+  // ---------------------------------------------------------------- unir mapas
+  const nombreMapa = b => { const m = mapas.find(x => x.base === b); return m && m.nombre && m.nombre !== b ? m.nombre : 'Mapa ' + fechaDeBase(b); };
+  function pintarUnir() {
+    $('unirCaja').hidden = !unirModo;
+    $('bUnirModo').classList.toggle('on', unirModo);
+    const n = marcados.size;
+    $('bUnir').disabled = n < 2;
+    $('bUnir').querySelector('span').textContent = n < 2 ? 'Marca al menos 2' : `Unir ${n} mapas`;
+  }
+  function modoUnir(si) {
+    unirModo = si;
+    if (si) {
+      marcados = new Set();
+      if (filtro === '2d') { filtro = '3d'; $$('#filtroMapas [data-f]').forEach(x => x.classList.toggle('on', x.dataset.f === '3d')); }
+    }
+    pintarUnir(); pintarLista();
+  }
+  function marcar(base) {
+    const m = mapas.find(x => x.base === base);
+    if (!m || m.tipo !== '3d') return;
+    if (marcados.has(base)) marcados.delete(base);
+    else if (marcados.size >= 12) return avisar('Se pueden unir hasta 12 mapas a la vez.', 'aviso');
+    else marcados.add(base);
+    pintarUnir(); pintarLista();
+  }
+  async function unir() {
+    const bases = [...marcados], nombre = $('unirNombre').value.trim();
+    if (!await confirmar({titulo: 'Unir mapas', si: `Unir ${bases.length} mapas`,
+      texto: `Se crea un mapa nuevo con ${bases.map(nombreMapa).join(', ')}. Los mapas de origen no se tocan. Tarda de 30 s a unos minutos.`})) return;
+    const r = await pedir('/api/mapas/unir', {bases, nombre});
+    if (r.status === 404) return avisar('Falta reiniciar robot-web para unir mapas.', 'mal');
+    if (!r.ok) return avisar(r.error || 'No se pudo empezar a unir.', 'mal');
+    $('unirNombre').value = ''; modoUnir(false); unionVista = true; seguirUnion();
+  }
+  function pintarUnion(u) {
+    $('unirVentana').hidden = !unionVista;
+    if (!unionVista) return;
+    const terminado = u.estado !== 'uniendo', bien = u.estado === 'listo';
+    $('unirTitulo').textContent = !terminado ? 'Uniendo tu mapa' : bien ? 'Tu mapa unido está listo'
+      : u.estado === 'cancelado' ? 'Unión cancelada' : 'No se pudo unir';
+    $('unirSub').textContent = (u.nombre || 'Mapa unido') + (u.bases ? ` · ${u.bases.length} mapas` : '');
+    $('unirIconos').className = 'unir-iconos' + (terminado ? ' fin ' + (bien ? 'ok' : 'mal') : '');
+    $('unirLinea').classList.toggle('fin', terminado);
+    const pct = bien ? 100 : u.pct || 0;
+    $('unirBarra').style.width = pct + '%';
+    $('unirPct').textContent = terminado ? '' : pct + ' %';
+    const pasos = {uniendo: 'Buscando los mismos sitios en los recorridos', exportando: 'Sacando la nube 3D',
+      plano: 'Dibujando el plano de navegación', guardando: 'Guardando'};
+    $('unirPaso').textContent = terminado ? '' : (pasos[u.paso] || 'Preparando') + '…';
+    guia('unirTexto', terminado ? (bien ? (u.nivel || 'ok') : u.estado === 'cancelado' ? 'aviso' : 'mal') : '', terminado || u.paso === 'uniendo' ? u.texto : '');
+    $('bUnirParar').hidden = terminado; $('bUnirCerrar').hidden = !terminado; $('bUnirVer').hidden = !(bien && u.resultado);
+  }
+  let resultadoVisto = null;
+  async function seguirUnion() {
+    clearTimeout(tUnion);
+    const u = await pedir('/api/mapas/union');
+    if (!u || u.ok === false) return;
+    if (u.andando) unionVista = true;
+    pintarUnion(u);
+    if (u.andando) { tUnion = setTimeout(seguirUnion, 1000); return; }
+    if (unionVista && u.estado === 'listo' && u.resultado && u.resultado !== resultadoVisto) {
+      resultadoVisto = u.resultado;
+      await cargar();
+    }
+  }
+  $('bUnirModo').addEventListener('click', () => modoUnir(!unirModo));
+  $('bUnirCancelar').addEventListener('click', () => modoUnir(false));
+  $('bUnir').addEventListener('click', unir);
+  $('bUnirParar').addEventListener('click', async () => {
+    if (!await confirmar({titulo: 'Cancelar la unión', peligro: true, si: 'Cancelar la unión', no: 'Seguir', texto: 'Se pierde lo que lleva; los mapas de origen no se tocan.'})) return;
+    await pedir('/api/mapas/unir', {accion: 'cancelar'}); seguirUnion();
+  });
+  const cerrarUnion = () => { unionVista = false; $('unirVentana').hidden = true; };
+  $('bUnirCerrar').addEventListener('click', cerrarUnion);
+  $('bUnirVer').addEventListener('click', () => { cerrarUnion(); if (resultadoVisto && mapas.some(m => m.base === resultadoVisto)) escoger(resultadoVisto); });
+
   $$('#vModo [data-vmodo]').forEach(b => b.addEventListener('click', () => { vista.modo = b.dataset.vmodo; mostrar(); }));
   $$('#vVer [data-vver]').forEach(b => b.addEventListener('click', () => {
     Object.assign(vista, b.dataset.vver === 'arriba' ? {yaw: 90, pitch: 90, zoom: 1} : {yaw: 45, pitch: 38, zoom: 1});
@@ -202,6 +376,7 @@
   registrar('mapas', {
     async entrar(arg) {
       await cargar();
+      seguirUnion();
       if (arg && arg !== sel && mapas.some(m => m.base === arg)) escoger(arg);
       else if (!sel && mapas.length) escoger((mapas.find(m => m.nube || m.plano) || mapas[0]).base);
       else { fijarHash(sel ? '#mapas/' + sel : '#mapas'); mostrar(); }

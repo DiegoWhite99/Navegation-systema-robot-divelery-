@@ -22,7 +22,7 @@ import sys
 import time
 
 INACTIVO_S = 120
-MAPAS_3D = os.path.expanduser("~/Documents/ROS/mapas/3d")
+MAPAS_3D = os.environ.get("ROBOT_MAPAS_3D", os.path.expanduser("~/Documents/ROS/mapas/3d"))  # otra solo en pruebas
 MAPAS_2D = os.path.expanduser("~/Documents/ROS/mapas/2d")
 BASE_RE = re.compile(r"^mapa[23]d_\d{8}_\d{6}$")
 

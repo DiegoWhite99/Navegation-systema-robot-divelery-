@@ -618,15 +618,18 @@ def _realzar(rgb):
 
 
 def render(escena, yaw, pitch, W, H, zoom=1.0, centro_uv=None, decorar=True, usar_gpu=True,
-           modo="real"):
+           modo="real", escala=None, centro_xyz=None):
     """Dibuja la escena. Devuelve (imagen RGB uint8 HxW, meta para proyectar overlays).
-    Usa la GPU (CUDA) si está disponible; si algo falla en la GPU, repite en la CPU."""
+    Usa la GPU (CUDA) si está disponible; si algo falla en la GPU, repite en la CPU.
+    Encuadre fijo (el mapa en vivo no se encoge cuando crece o aparece un punto lejano):
+    `escala` = píxeles por metro (en vez de ajustar todo el mapa al cuadro) y `centro_xyz` = punto
+    del mundo que queda en el centro de la imagen (p. ej. el robot)."""
     if GPU and usar_gpu:
         try:
-            return _render(escena, yaw, pitch, W, H, zoom, centro_uv, decorar, cp, modo)
+            return _render(escena, yaw, pitch, W, H, zoom, centro_uv, decorar, cp, modo, escala, centro_xyz)
         except Exception as e:  # noqa: BLE001
             print(f"[vista_mapa] GPU falló ({e}); dibujo en CPU", file=sys.stderr)
-    return _render(escena, yaw, pitch, W, H, zoom, centro_uv, decorar, np, modo)
+    return _render(escena, yaw, pitch, W, H, zoom, centro_uv, decorar, np, modo, escala, centro_xyz)
 
 
 def _datos(escena, xp, arriba_puro, modo="real"):
@@ -660,7 +663,7 @@ def _datos(escena, xp, arriba_puro, modo="real"):
     return xyz, rgb
 
 
-def _render(escena, yaw, pitch, W, H, zoom, centro_uv, decorar, xp, modo="real"):
+def _render(escena, yaw, pitch, W, H, zoom, centro_uv, decorar, xp, modo="real", escala=None, centro_xyz=None):
     W, H = int(W), int(H)
     arriba_puro = pitch >= 89.5
     der, arr, ade = base_camara(yaw, pitch)
@@ -678,10 +681,22 @@ def _render(escena, yaw, pitch, W, H, zoom, centro_uv, decorar, xp, modo="real")
     else:
         u_min = v_min = -1.0
         u_max = v_max = 1.0
+    if escena.camino:                                     # el recorrido siempre entra en el cuadro
+        pc = np.asarray([q[:3] if len(q) >= 3 else (q[0], q[1], escena.z_piso) for q in escena.camino],
+                        np.float64) - centro
+        uc, vc = pc @ np.asarray(der, np.float64), pc @ np.asarray(arr, np.float64)
+        if u.size:
+            u_min, u_max = min(u_min, float(uc.min())), max(u_max, float(uc.max()))
+            v_min, v_max = min(v_min, float(vc.min())), max(v_max, float(vc.max()))
     ancho_m = max(u_max - u_min, 0.5)
     alto_m = max(v_max - v_min, 0.5)
     s = min(W * 0.9 / ancho_m, H * 0.86 / alto_m) * zoom          # píxeles por metro
+    if escala and math.isfinite(float(escala)) and float(escala) > 0:
+        s = min(max(float(escala), 2.0), 2000.0)                  # encuadre fijo: no depende del mapa
     u0, v0 = centro_uv if centro_uv else ((u_min + u_max) / 2, (v_min + v_max) / 2)
+    if centro_xyz is not None:
+        pc = np.asarray(centro_xyz, dtype=np.float64) - centro
+        u0, v0 = float(pc @ np.asarray(der, np.float64)), float(pc @ np.asarray(arr, np.float64))
     meta = {"yaw": float(yaw), "pitch": float(pitch), "s": float(s), "W": W, "H": H,
             "centro": [float(c) for c in centro], "u0": float(u0), "v0": float(v0),
             "z_piso": escena.z_piso, "gpu": xp is not np, "modo": modo}

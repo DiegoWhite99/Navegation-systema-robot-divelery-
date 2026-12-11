@@ -49,6 +49,7 @@
     $('cLista').innerHTML = html || '<div class="vacio-txt">Sin datos de la revisión.</div>';
     etq('cEnlEst', pr.enlace, 'sin medir'); etq('cRueEst', pr.ruedas, 'sin probar'); etq('cImuEst', pr.imu, 'sin probar');
     if (pr.enlace && !midiendo && !$('eRes').classList.contains('on')) guia('eRes', pr.enlace.nivel, pr.enlace.texto);
+    if (pr.ruedas_nota && !probando) pintarNotaRuedas(Object.assign({texto: pr.ruedas_nota.texto}, pr.ruedas_nota.detalle), pr.ruedas_nota.fecha);
     if (pr.ruedas && !$('rRes').classList.contains('on')) guia('rRes', pr.ruedas.nivel, `Última prueba (${pr.ruedas.fecha}): ${pr.ruedas.texto}`);
     if (pr.imu && !$('iRes').classList.contains('on')) guia('iRes', pr.imu.nivel, pr.imu.texto);
     if (r.midiendo_enlace && !midiendo) empezarEnlace();
@@ -98,6 +99,25 @@
     cargar();
   }
 
+  // nota de la prueba de ruedas (A–F): la da el servidor (calificar_ruedas) al terminar de medir
+  const NOTA_TXT = {A: 'Excelente', B: 'Bien', C: 'Regular', D: 'Mal', F: 'Falla'};
+  const NOTA_NIVEL = {A: 'ok', B: 'ok', C: 'aviso', D: 'mal', F: 'mal'};
+  function pintarNotaRuedas(n, fecha) {
+    if (!n || !n.nota) return;
+    $('rNota').textContent = n.nota; $('rNota').className = 'nota-enlace ' + (NOTA_NIVEL[n.nota] || '');
+    $('rNotaTxt').textContent = `${n.nota} · ${NOTA_TXT[n.nota] || ''}`;
+    $('rNotaSub').textContent = (fecha ? `Última prueba: ${fecha}` : 'Prueba recién hecha') +
+      (n.simetria != null ? ` · las ruedas cuentan parejo al ${Math.round(n.simetria * 100)} %` : '') + ` · ${n.texto}`;
+    const fase = f => !f ? '<td class="cero">sin datos</td>' :
+      '<td>' + ['A', 'B', 'C'].map(k => `<span class="${(f[k] || []).length === 2 ? 'mas' : 'menos'}">${k}${(f[k] || []).length === 2 ? '✓' : '✗'}</span>`).join(' ') + '</td>';
+    const R = n.ruedas || {}, lados = [['izq', 'Rueda izq.'], ['der', 'Rueda der.']];
+    $('rNotaTabla').innerHTML = '<tr><th></th>' + lados.map(([, t]) => `<th>${t}</th>`).join('') + '</tr>' +
+      '<tr><td>Nota</td>' + lados.map(([l]) => `<td class="${NOTA_NIVEL[R[l]?.nota] === 'ok' ? 'mas' : 'menos'}"><b>${esc(R[l]?.nota ?? '—')}</b> (${R[l]?.puntos ?? '—'})</td>`).join('') + '</tr>' +
+      '<tr><td>Fases Hall</td>' + lados.map(([l]) => fase(R[l]?.fases)).join('') + '</tr>' +
+      '<tr><td>Pulsos adelante</td>' + lados.map(([l]) => `<td>${R[l]?.pulsos?.FWD ?? '—'}</td>`).join('') + '</tr>';
+    $('rNotaTabla').hidden = false;
+  }
+
   // ruedas: en el aire; la persona dice cómo giró cada una y el servidor da el diagnóstico
   function ver(paso) { ['rPaso1', 'rProbando', 'rPaso2'].forEach(id => { $(id).hidden = id !== paso; }); }
   $('rAire').addEventListener('change', e => { $('bRuedas').disabled = !e.target.checked; });
@@ -107,6 +127,7 @@
     const r = await pedir('/api/calibracion/ruedas', {fase: 'medir', en_el_aire: true});
     probando = false; $('rAire').checked = false; $('bRuedas').disabled = true;
     if (!r.ok) { ver('rPaso1'); guia('rRes', 'mal', r.error); return; }
+    pintarNotaRuedas(r.medida.calificacion, null);
     const m = r.medida, celda = v => `<td class="${Math.abs(v) < 10 ? 'cero' : v > 0 ? 'mas' : 'menos'}">${v > 0 ? '+' : ''}${v}</td>`;
     const filas = [['FWD', 'Adelante'], ['REV', 'Atrás'], ['ROTL', 'Giro en el sitio']].filter(([k]) => m.pruebas[k]);
     $('rTabla').innerHTML = '<tr><th>Pulsos contados</th><th>Rueda izq.</th><th>Rueda der.</th></tr>' +

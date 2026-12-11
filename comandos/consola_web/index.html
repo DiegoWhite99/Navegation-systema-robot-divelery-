@@ -25,6 +25,7 @@
   <nav class="menu" id="menu">
     <a href="#cockpit" data-pg="cockpit"><svg class="ic"><use href="#i-cockpit"/></svg><span>Cockpit</span></a>
     <a href="#mapas" data-pg="mapas"><svg class="ic"><use href="#i-mapa"/></svg><span>Mapas</span></a>
+    <a href="#simulador" data-pg="simulador"><svg class="ic"><use href="#i-robot"/></svg><span>Simulador</span></a>
     <a href="#asistente" data-pg="asistente"><svg class="ic"><use href="#i-chat"/></svg><span>Asistente</span></a>
     <a href="#salud" data-pg="salud"><svg class="ic"><use href="#i-salud"/></svg><span>Salud</span></a>
     <a href="#calibrar" data-pg="calibrar"><svg class="ic"><use href="#i-calibrar"/></svg><span>Calibrar</span></a>
@@ -128,6 +129,7 @@
         </div>
         <div class="celda oscura ancha" id="celdaMapa">
           <div class="celda-cab"><span><svg class="ic"><use href="#i-mapa"/></svg>Mapa</span><span class="dato" id="mapaInfo"></span>
+            <button class="mini on" id="bSeguir" title="Seguir al robot (el mapa queda quieto y la vista se mueve con él)"><svg class="ic"><use href="#i-robot"/></svg></button>
             <button class="mini" id="bCentrar" title="Ver todo el mapa"><svg class="ic"><use href="#i-centrar"/></svg></button>
             <button class="mini" data-max="celdaMapa" title="Agrandar"><svg class="ic"><use href="#i-maximizar"/></svg></button></div>
           <canvas id="cvMapa"></canvas>
@@ -156,8 +158,8 @@
           <button data-k="s" title="Atrás (S)"><svg class="ic"><use href="#i-abajo"/></svg></button>
           <span></span>
         </div>
-        <div class="segmento vertical" id="perfil" title="Velocidad máxima al manejar (teclas 1, 2, 3)">
-          <button data-vel="20">Lento</button><button data-vel="35" class="on">Normal</button><button data-vel="50">Rápido</button>
+        <div class="segmento vertical" id="perfil" title="Velocidad máxima al manejar (teclas 1, 2, 3, 4)">
+          <button data-vel="20">Lento</button><button data-vel="35" class="on">Normal</button><button data-vel="50">Rápido</button><button data-vel="80" title="80 %: la guardia de obstáculos revisa cada 10 ms y frena sola si algo queda a menos de 1.4 m">Turbo 80</button>
         </div>
         <small class="nota">W A S D · Q E giran · Espacio frena</small>
       </div>
@@ -213,10 +215,77 @@
       </div>
     </section>
     <aside class="tarjeta lista-mapas">
-      <div class="t-cab"><h3>Mapas guardados</h3><button class="icono-btn" id="bRefrescarMapas" title="Actualizar"><svg class="ic"><use href="#i-refrescar"/></svg></button></div>
+      <div class="t-cab"><h3>Mapas guardados</h3>
+        <div class="herramientas"><button class="btn chico" id="bUnirModo" title="Unir varios mapas 3D del mismo lugar en uno"><svg class="ic"><use href="#i-unir"/></svg>Unir</button>
+        <button class="icono-btn" id="bRefrescarMapas" title="Actualizar"><svg class="ic"><use href="#i-refrescar"/></svg></button></div></div>
       <div class="segmento ancho" id="filtroMapas"><button data-f="todos" class="on">Todos</button><button data-f="2d">2D</button><button data-f="3d">3D</button></div>
+      <div class="unir-caja" id="unirCaja" hidden>
+        <p class="unir-ayuda">Marca 2 o más mapas 3D del <b>mismo lugar</b>. El robot busca los sitios que se repiten entre ellos y arma un solo mapa, con su plano de navegación para rutas autónomas.</p>
+        <input class="campo" id="unirNombre" maxlength="60" placeholder="Nombre del mapa unido (ej. Piso 4 completo)">
+        <div class="botones"><button class="btn chico" id="bUnirCancelar">Cancelar</button>
+          <button class="btn chico primario" id="bUnir" disabled><svg class="ic"><use href="#i-unir"/></svg><span>Unir 0 mapas</span></button></div>
+      </div>
       <div class="lista" id="listaMapas"></div>
     </aside>
+  </div>
+</section>
+
+<!-- ============================================================ SIMULADOR (simulador.js: todo en el navegador, no mueve el robot real) -->
+<section class="pagina" id="pg-simulador">
+  <div class="titulo-pg"><div><h1>Simulador</h1><p>Un Robot Delivery virtual en 3D sobre tus mapas: prueba rutas y entregas sin mover el robot real.</p></div></div>
+  <div class="simulador">
+    <aside class="columna">
+      <div class="tarjeta">
+        <div class="t-cab"><h3><svg class="ic"><use href="#i-mapa"/></svg>Escena</h3><span class="etiqueta acento" id="eSimMapa">—</span></div>
+        <select class="campo" id="simMapa" aria-label="Mapa del simulador"><option value="">Cargando mapas…</option></select>
+        <p class="sim-nota" id="simInfoMapa"></p>
+        <p class="sim-nota tenue" id="simSinPlano"></p>
+        <div class="botones izq">
+          <button class="btn chico" id="bSimReiniciar" title="El robot vuelve al inicio y se borran los contadores"><svg class="ic"><use href="#i-refrescar"/></svg>Reiniciar</button>
+          <button class="btn chico on" id="bSimLidar" title="Mostrar los rayos del LIDAR simulado"><svg class="ic"><use href="#i-radar"/></svg>LIDAR</button>
+        </div>
+      </div>
+      <div class="tarjeta crece sim-entregas">
+        <div class="t-cab"><h3><svg class="ic"><use href="#i-caja"/></svg>Entregas</h3></div>
+        <p class="sim-nota">Haz clic en el piso o escoge un lugar: el robot planea la ruta y va solo.</p>
+        <div class="lista" id="simLugares"></div>
+        <div class="botones">
+          <button class="btn chico" id="bSimParar" title="Detener (tecla X)"><svg class="ic"><use href="#i-cuadrado"/></svg>Detener</button>
+          <button class="btn chico primario" id="bSimAzar"><svg class="ic"><use href="#i-caja"/></svg>Entrega al azar</button>
+        </div>
+      </div>
+    </aside>
+    <section class="tarjeta visor">
+      <div class="t-cab">
+        <h3><svg class="ic"><use href="#i-robot"/></svg>Robot virtual</h3>
+        <div class="herramientas">
+          <div class="segmento" id="simCam" title="Cámara (tecla C)">
+            <button data-cam="seguir" class="on">Seguir</button><button data-cam="orbita">Órbita</button><button data-cam="arriba">Arriba</button>
+          </div>
+          <div class="segmento" id="simVelSel" title="Velocidad (teclas 1–4)">
+            <button data-vel="20">20</button><button data-vel="35" class="on">35</button><button data-vel="50">50</button><button data-vel="80">80</button>
+          </div>
+        </div>
+      </div>
+      <div class="visor-area oscura" id="simArea">
+        <canvas id="cvSim"></canvas>
+        <div class="sim-hud">
+          <div><small>Velocidad</small><b><span id="simVel">0.00</span> m/s</b></div>
+          <div><small>Recorrido</small><b><span id="simRec">0.0</span> m</b></div>
+          <div><small>Entregas</small><b id="simEntregas">0</b></div>
+          <div><small>Choques</small><b id="simChoques">0</b></div>
+        </div>
+        <div class="sim-estado"><b id="simEstado">Manual</b><small>Frente <span id="simFrente">—</span> · <span id="simPose">—</span></small></div>
+        <canvas class="sim-radar" id="cvSimRadar" aria-label="LIDAR simulado"></canvas>
+        <div class="sim-pad" id="simPad" aria-label="Manejo del robot virtual">
+          <button data-k="q" title="Girar en el sitio (Q)">Q</button><button data-k="w" title="Adelante (W)">W</button><button data-k="e" title="Girar en el sitio (E)">E</button>
+          <button data-k="a" title="Curva izquierda (A)">A</button><button data-k="s" title="Atrás (S)">S</button><button data-k="d" title="Curva derecha (D)">D</button>
+        </div>
+        <div class="sim-sello">SIMULACIÓN · no mueve el robot real</div>
+        <div class="sim-modo" id="simModo" hidden title="Este navegador no tiene WebGL (aceleración por hardware apagada o tarjeta de video sin soporte). Para el 3D completo: en Chrome, Configuración → Sistema → «Usar aceleración por hardware» y reiniciar el navegador.">Modo 2.5D · sin WebGL</div>
+        <div class="vacio" id="simVacio"><svg class="ic grande"><use href="#i-robot"/></svg><p id="simVacioTxt">Cargando…</p></div>
+      </div>
+    </section>
   </div>
 </section>
 
@@ -308,6 +377,11 @@
             <div class="segmento"><button data-v="adelante">Adelante</button><button data-v="atras">Atrás</button><button data-v="nada">No giró</button></div></div>
           <div class="botones"><button class="btn primario" id="bVeredicto" disabled>Ver diagnóstico</button><button class="btn" id="bRepetir">Repetir</button></div>
         </div>
+        <div class="prueba-enlace">
+          <div class="nota-enlace" id="rNota" title="A excelente · B bien · C regular · D mal · F falla">—</div>
+          <div class="sello-txt"><b id="rNotaTxt">Sin calificar</b><small id="rNotaSub">La nota sale de la prueba de ruedas: pulsos, sentido, que las dos cuenten parejo y que las 3 fases de cada sensor Hall cambien.</small></div>
+        </div>
+        <table class="tabla" id="rNotaTabla" hidden></table>
         <div class="guia" id="rRes"></div>
       </div>
       <div class="tarjeta" id="cImu">
@@ -403,6 +477,24 @@
 </section>
 </main>
 
+<div class="velo" id="unirVentana" hidden>
+  <div class="dialogo unir-dialogo" role="dialog" aria-modal="true" aria-labelledby="unirTitulo">
+    <div class="unir-iconos" id="unirIconos">
+      <span><svg class="ic"><use href="#i-mapa"/></svg></span>
+      <span><svg class="ic"><use href="#i-camara"/></svg></span>
+      <span><svg class="ic"><use href="#i-pin"/></svg></span>
+      <span><svg class="ic"><use href="#i-unir"/></svg></span>
+      <span><svg class="ic"><use href="#i-cubo"/></svg></span>
+    </div>
+    <h2 id="unirTitulo">Uniendo tu mapa</h2>
+    <p id="unirSub"></p>
+    <div class="unir-linea" id="unirLinea"><i id="unirBarra"></i></div>
+    <div class="fila-unir"><span id="unirPaso">Preparando…</span><b id="unirPct">0 %</b></div>
+    <div class="guia" id="unirTexto"></div>
+    <div class="botones"><button class="btn" id="bUnirParar">Cancelar la unión</button>
+      <button class="btn" id="bUnirCerrar" hidden>Cerrar</button><button class="btn primario" id="bUnirVer" hidden>Ver el mapa unido</button></div>
+  </div>
+</div>
 <div class="velo" id="velo" hidden>
   <div class="dialogo" role="dialog" aria-modal="true" aria-labelledby="dTitulo">
     <h2 id="dTitulo"></h2><p id="dTexto"></p>
@@ -416,6 +508,7 @@
 <script src="/consola/estado.js"></script>
 <script src="/consola/cockpit.js"></script>
 <script src="/consola/mapas.js"></script>
+<script src="/consola/simulador.js"></script>
 <script src="/consola/salud.js"></script>
 <script src="/consola/calibrar.js"></script>
 <script src="/consola/asistente.js"></script>

@@ -44,7 +44,7 @@ PEDIDO_OJOS = SHM + "/pedido_ojos"           # el panel lo lee y enciende la cá
 ESTADO_WEB = SHM + "/estado.json"            # lo escribe el panel cada 300 ms
 PEDIDOS_DIR = SHM + "/pedidos"               # el panel los atiende
 PLANO_PNG, PLANO_JSON = SHM + "/plano.png", SHM + "/plano.json"
-MAPAS_3D = os.path.expanduser("~/Documents/ROS/mapas/3d")
+MAPAS_3D = os.environ.get("ROBOT_MAPAS_3D", os.path.expanduser("~/Documents/ROS/mapas/3d"))  # otra solo en pruebas
 MAPAS_2D = os.path.expanduser("~/Documents/ROS/mapas/2d")    # los del LIDAR (servicio robot-mapeo)
 BASE_RE = re.compile(r"^mapa[23]d_\d{8}_\d{6}$")
 
@@ -198,15 +198,87 @@ def mapas_guardados():
                 os.path.join(carpeta, base + (".yaml" if es_2d else ".db"))):
             continue
         info = leer_json(info_ruta, {}) or {}
+        unido = info.get("tipo") == "unido"
         salida.append({"base": base, "nombre": info.get("nombre", base), "tipo": "2d" if es_2d else "3d",
+                       "unido": unido, "unido_de": len(info.get("unido_de") or []) if unido else 0,
+                       "union": info.get("union") if unido else None,
+                       "ruta": (info.get("ruta") or {}) if os.path.exists(
+                           os.path.join(carpeta, base + "_ruta.yaml")) else None,
                        "estado": info.get("estado", ""), "creado": info.get("creado", ""),
                        "lugares": info.get("lugares", []),
-                       "area_m2": (info.get("calidad2d") or {}).get("area_m2"),
+                       "area_m2": ((info.get("medicion") or {}).get("area_libre_m2")
+                                   or (info.get("calidad2d") or {}).get("area_m2")),
+                       # semáforo de medir_mapa.py (verde/amarillo/rojo) y su nota 0–100
+                       "semaforo": (info.get("calificacion") or {}).get("semaforo"),
+                       "nota": (info.get("calificacion") or {}).get("nota"),
                        "plano": os.path.exists(os.path.join(carpeta, base + "_plano.png")),
                        # «nube» = se puede dibujar en la GPU (calor, real, 2.5D): la nube 3D o la grilla 2D
                        "nube": os.path.exists(os.path.join(carpeta, base + ".yaml" if es_2d
                                                            else base + "_cloud.ply"))})
     return salida
+
+
+UNION_JSON = SHM + "/union.json"
+UNIR_PY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "unir_mapas.py")
+UNION_MAX = 12
+RAM_MIN_UNION_GB = 1.0
+
+
+class Union:
+    """Unir varios mapas 3D del mismo lugar en uno (comandos/unir_mapas.py, proceso aparte).
+    El avance lo escribe ese proceso en union.json; aquí solo se lanza, se cancela y se lee."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.proc = None
+
+    def andando(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def estado(self):
+        e = leer_json(UNION_JSON, {}) or {}
+        vivo = self.andando()
+        if e.get("estado") == "uniendo" and not vivo:      # se murió sin avisar (o reiniciaron robot-web)
+            e.update(estado="error", texto="La unión se cortó antes de terminar: no se guardó nada.")
+        e["andando"] = vivo
+        return e
+
+    def empezar(self, bases, nombre):
+        if not isinstance(bases, list) or not all(isinstance(b, str) for b in bases):
+            return "Lista de mapas inválida."
+        bases = sorted(dict.fromkeys(bases))
+        if not 2 <= len(bases) <= UNION_MAX:
+            return f"Escoge de 2 a {UNION_MAX} mapas 3D."
+        for b in bases:
+            if not (BASE_RE.match(b) and b.startswith("mapa3d_")
+                    and os.path.exists(os.path.join(MAPAS_3D, b + ".db"))):
+                return f"Solo se unen mapas 3D de la cámara ({b} no lo es o no está)."
+        c = consola()
+        if c["panel"] and (c.get("mapeando") or c.get("preparando") or c.get("guardando")):
+            return "Espera a que termine el mapeo: unir mapas usa mucha memoria y CPU."
+        if ram_libre_gb() < RAM_MIN_UNION_GB:
+            return f"Hay muy poca memoria libre (< {RAM_MIN_UNION_GB} GB): apaga el asistente u otros procesos."
+        nombre = re.sub(r"[\x00-\x1f]", "", str(nombre or "")).strip()[:60]
+        with self.lock:
+            if self.andando():
+                return "Ya se están uniendo mapas: espera a que termine."
+            escribir_json(UNION_JSON, {"estado": "uniendo", "bases": bases, "nombre": nombre, "pct": 0,
+                                       "paso": "", "texto": "Preparando…", "t_inicio": time.time(), "t": time.time()})
+            self.proc = subprocess.Popen(
+                ["nice", "-n", "10", "python3", UNIR_PY, "--carpeta", MAPAS_3D, "--nombre", nombre, *bases],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=open(os.path.join(SHM, "union.log"), "w"), start_new_session=True)
+        return None
+
+    def cancelar(self):
+        with self.lock:
+            if not self.andando():
+                return False
+            self.proc.terminate()          # unir_mapas.py corta RTAB-Map y borra lo que iba
+            return True
+
+
+union = Union()
 
 
 def pedir_al_panel(pedido):
@@ -438,6 +510,8 @@ class Manejador(BaseHTTPRequestHandler):
             self._responder(consola())
         elif self.path == "/api/mapas":
             self._responder(mapas_guardados())
+        elif self.path == "/api/mapas/union":
+            self._responder(union.estado())
         elif self.path.startswith("/api/plano.png"):
             self._archivo(PLANO_PNG, "image/png")
         elif self.path.startswith("/api/plano_vista.png"):
@@ -551,6 +625,13 @@ class Manejador(BaseHTTPRequestHandler):
                 raise ValueError
             # "origen": "agente" = el modo Explorar (navegacion/agente_ros.py); lo demás es una persona
             del_agente = datos.get("origen") == "agente"
+            if self.path == "/api/mapas/unir":          # no es una orden de manejo: no frena
+                if datos.get("accion") == "cancelar":
+                    self._responder({"ok": union.cancelar()})
+                else:
+                    error = union.empezar(datos.get("bases"), datos.get("nombre", ""))
+                    self._responder({"ok": error is None, "error": error} if error else {"ok": True})
+                return
             if self.path.startswith("/api/calibracion/"):
                 r = self._calibracion(datos)
                 if r is None:
@@ -654,11 +735,24 @@ class Manejador(BaseHTTPRequestHandler):
                 lugares = [{"nombre": str(l.get("nombre", ""))[:40], "x": float(l["x"]),
                             "y": float(l["y"])} for l in (consola().get("lugares") or [])
                            if isinstance(l, dict) and "x" in l and "y" in l]
-                escribir_json(VISTA_PEDIDA, {
+                pedido = {
                     "t": time.time(), "modo": "calor" if datos.get("modo") == "calor" else "real",
                     "yaw": nums["yaw"], "pitch": min(max(nums["pitch"], 5), 90),
                     "zoom": min(max(nums["zoom"], 0.2), 8), "W": int(nums["W"]), "H": int(nums["H"]),
-                    "lugares": lugares})
+                    "lugares": lugares}
+                # encuadre fijo de la consola (px/m y centro x,y del mapa): opcional, solo números
+                if datos.get("escala") is not None:
+                    esc = float(datos["escala"])
+                    if not math.isfinite(esc):
+                        raise ValueError
+                    pedido["escala"] = min(max(esc, 2.0), 2000.0)
+                c = datos.get("centro")
+                if isinstance(c, list) and len(c) == 2:
+                    cx, cy = float(c[0]), float(c[1])
+                    if not (math.isfinite(cx) and math.isfinite(cy)) or max(abs(cx), abs(cy)) > 10000:
+                        raise ValueError
+                    pedido["centro"] = [cx, cy]
+                escribir_json(VISTA_PEDIDA, pedido)
                 ok = True
             elif self.path == "/api/camara/encender":
                 os.makedirs(os.path.dirname(PEDIDO_OJOS), exist_ok=True)

@@ -250,15 +250,18 @@ def prueba_ruedas():
     print("3. Ruedas con la ESP32 simulada (ruedas en el aire)")
     AD = "adelante"
     escenarios = [
-        ("todo bien", ["--en-aire"], {"izq": AD, "der": AD}, "ok", []),
+        ("todo bien", ["--en-aire"], {"izq": AD, "der": AD}, "ok", [], "A"),
         ("motor izquierdo al revés", ["--en-aire", "--motor-invertido", "izq"], {"izq": "atras", "der": AD},
-         "mal", ["DIR_IZQ_AVANZAR"]),
+         "mal", ["DIR_IZQ_AVANZAR"], "DF"),
         ("sensor derecho al revés", ["--en-aire", "--hall-invertido", "der"], {"izq": AD, "der": AD},
-         "mal", ["INVERTIR_HALL_DER"]),
-        ("sensor izquierdo muerto", ["--en-aire", "--hall-muerto", "izq"], {"izq": AD, "der": AD}, "mal", []),
-        ("no estaba en el aire (la IMU marcó giro)", [], {"izq": AD, "der": AD}, "aviso", []),
+         "mal", ["INVERTIR_HALL_DER"], "DF"),
+        ("sensor izquierdo muerto", ["--en-aire", "--hall-muerto", "izq"], {"izq": AD, "der": AD}, "mal", [], "F"),
+        ("no estaba en el aire (la IMU marcó giro)", [], {"izq": AD, "der": AD}, "aviso", [], "A"),
+        # la falla del 2026-12-11: una fase del Hall derecho fija en 1 (los pulsos del simulador no cambian)
+        ("fase B del Hall derecho muerta", ["--en-aire", "--hall-fase-muerta", "der:B"], {"izq": AD, "der": AD},
+         "ok", [], "F"),
     ]
-    for nombre, args, vio, nivel, cambios in escenarios:
+    for nombre, args, vio, nivel, cambios, notas in escenarios:
         with Escenario(*args) as e:
             t0 = time.monotonic()
             r = medir_ruedas(e.web)
@@ -272,12 +275,18 @@ def prueba_ruedas():
             check(f"{nombre}: adelante, atrás y giro en el sitio, al {vel_max} %, en {dur:.1f} s",
                   movs[:6] == ["FWD", "STOP", "REV", "STOP", "ROTL", "STOP"] and vel_max <= 20
                   and e.sim.despues(t0)[-1] == "STOP 0", " ".join(movs))
+            cal_ = r["medida"].get("calificacion") or {}
+            fase_ok = "fase B" not in nombre or "fase B del Hall (IO12)" in cal_.get("texto", "")
+            check(f"{nombre}: nota {cal_.get('nota')} (se espera {' o '.join(notas)})",
+                  cal_.get("nota") in notas and fase_ok, cal_.get("texto", "")[:150])
             d = e.web.post("/api/calibracion/ruedas", {"fase": "veredicto", "vio": vio})
             ok = d.get("nivel") == nivel and all(any(c in x for x in d.get("cambios", [])) for c in cambios)
             check(f"{nombre}: diagnóstico {nivel}" + (f" ({', '.join(cambios)})" if cambios else ""), ok,
                   f"FWD {pr['FWD']} · " + d.get("texto", d.get("error", ""))[:150])
             guardado = json.load(open(os.path.join(e.carpeta, "calibracion.json")))
             check(f"{nombre}: queda en calibracion.json", guardado.get("ruedas", {}).get("nivel") == nivel)
+            check(f"{nombre}: la nota queda en calibracion.json",
+                  (guardado.get("ruedas_nota", {}).get("detalle") or {}).get("nota") == cal_.get("nota"))
 
 
 def prueba_imu():
