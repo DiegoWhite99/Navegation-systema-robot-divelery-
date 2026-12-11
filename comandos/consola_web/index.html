@@ -232,7 +232,7 @@
 
 <!-- ============================================================ SIMULADOR (simulador.js: todo en el navegador, no mueve el robot real) -->
 <section class="pagina" id="pg-simulador">
-  <div class="titulo-pg"><div><h1>Simulador</h1><p>Un Robot Delivery virtual en 3D sobre tus mapas: prueba rutas y entregas sin mover el robot real.</p></div></div>
+  <div class="titulo-pg"><div><h1>Simulador</h1><p>El robot virtual recorre solo tus mapas reales y aprende, sin mover el robot. Tú revisas lo aprendido y decides si pasa al robot.</p></div></div>
   <div class="simulador">
     <aside class="columna">
       <div class="tarjeta">
@@ -245,13 +245,27 @@
           <button class="btn chico on" id="bSimLidar" title="Mostrar los rayos del LIDAR simulado"><svg class="ic"><use href="#i-radar"/></svg>LIDAR</button>
         </div>
       </div>
-      <div class="tarjeta crece sim-entregas">
-        <div class="t-cab"><h3><svg class="ic"><use href="#i-caja"/></svg>Entregas</h3></div>
-        <p class="sim-nota">Haz clic en el piso o escoge un lugar: el robot planea la ruta y va solo.</p>
-        <div class="lista" id="simLugares"></div>
+      <div class="tarjeta crece sim-entreno">
+        <div class="t-cab"><h3><svg class="ic"><use href="#i-robot"/></svg>Entrenamiento</h3><span class="etiqueta" id="eEntreno">—</span></div>
+        <div class="segmento ent-tabs" id="entTabs" role="tablist">
+          <button data-tab="entrenar" class="on" role="tab">Entrenar</button><button data-tab="guardados" role="tab">Guardados <span class="ent-n" id="entNGuard"></span></button>
+        </div>
+        <div id="entTabEntrenar">
+        <p class="sim-nota">Corre en el robot, pero sin moverlo: el agente de verdad maneja solo en el mapa, con fallas al azar (ruedas, red, LIDAR, personas).</p>
+        <div class="segmento ent-nivel" id="entNivel" aria-label="Cuánto entrena">
+          <button data-nivel="rapido">Rápido</button><button data-nivel="normal" class="on">Normal</button><button data-nivel="completo">Completo</button>
+        </div>
         <div class="botones">
-          <button class="btn chico" id="bSimParar" title="Detener (tecla X)"><svg class="ic"><use href="#i-cuadrado"/></svg>Detener</button>
-          <button class="btn chico primario" id="bSimAzar"><svg class="ic"><use href="#i-caja"/></svg>Entrega al azar</button>
+          <button class="btn chico" id="bEntCancelar" hidden><svg class="ic"><use href="#i-cuadrado"/></svg>Cancelar</button>
+          <button class="btn chico primario" id="bEntrenar"><svg class="ic"><use href="#i-play"/></svg>Entrenar</button>
+        </div>
+        <div class="ent-avance" id="entAvance" hidden><div class="cal-barra"><i id="entBarra"></i></div><small id="entTxt"></small></div>
+        <div class="ent-cuerpo" id="entResultado"></div>
+        </div>
+        <div id="entTabGuardados" hidden>
+          <p class="sim-nota">Entrenamientos guardados sin el robot. Con «Aceptar y enlazar» se mandan al robot físico; si no está conectado, quedan pendientes y se mandan solos cuando vuelva.</p>
+          <div class="ent-robot" id="entRobot"></div>
+          <div class="lista ent-guardados" id="entGuardados"></div>
         </div>
       </div>
     </aside>
@@ -262,9 +276,6 @@
           <div class="segmento" id="simCam" title="Cámara (tecla C)">
             <button data-cam="seguir" class="on">Seguir</button><button data-cam="orbita">Órbita</button><button data-cam="arriba">Arriba</button>
           </div>
-          <div class="segmento" id="simVelSel" title="Velocidad (teclas 1–4)">
-            <button data-vel="20">20</button><button data-vel="35" class="on">35</button><button data-vel="50">50</button><button data-vel="80">80</button>
-          </div>
         </div>
       </div>
       <div class="visor-area oscura" id="simArea">
@@ -272,15 +283,11 @@
         <div class="sim-hud">
           <div><small>Velocidad</small><b><span id="simVel">0.00</span> m/s</b></div>
           <div><small>Recorrido</small><b><span id="simRec">0.0</span> m</b></div>
-          <div><small>Entregas</small><b id="simEntregas">0</b></div>
+          <div><small>Rutas</small><b id="simEntregas">0</b></div>
           <div><small>Choques</small><b id="simChoques">0</b></div>
         </div>
-        <div class="sim-estado"><b id="simEstado">Manual</b><small>Frente <span id="simFrente">—</span> · <span id="simPose">—</span></small></div>
+        <div class="sim-estado"><b id="simEstado">Esperando</b><small>Frente <span id="simFrente">—</span> · <span id="simPose">—</span></small></div>
         <canvas class="sim-radar" id="cvSimRadar" aria-label="LIDAR simulado"></canvas>
-        <div class="sim-pad" id="simPad" aria-label="Manejo del robot virtual">
-          <button data-k="q" title="Girar en el sitio (Q)">Q</button><button data-k="w" title="Adelante (W)">W</button><button data-k="e" title="Girar en el sitio (E)">E</button>
-          <button data-k="a" title="Curva izquierda (A)">A</button><button data-k="s" title="Atrás (S)">S</button><button data-k="d" title="Curva derecha (D)">D</button>
-        </div>
         <div class="sim-sello">SIMULACIÓN · no mueve el robot real</div>
         <div class="sim-modo" id="simModo" hidden title="Este navegador no tiene WebGL (aceleración por hardware apagada o tarjeta de video sin soporte). Para el 3D completo: en Chrome, Configuración → Sistema → «Usar aceleración por hardware» y reiniciar el navegador.">Modo 2.5D · sin WebGL</div>
         <div class="vacio" id="simVacio"><svg class="ic grande"><use href="#i-robot"/></svg><p id="simVacioTxt">Cargando…</p></div>

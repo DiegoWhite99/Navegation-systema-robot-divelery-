@@ -34,6 +34,7 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, AQUI)
 import asistente  # noqa: E402
 import consola_sistema  # noqa: E402
+import entrenamiento  # noqa: E402
 
 WEB = os.path.join(AQUI, "panel_url_web")
 CONSOLA = os.path.join(AQUI, "consola_web")
@@ -416,6 +417,11 @@ class Manejador(BaseHTTPRequestHandler):
             return self._json(consola_sistema.salud())
         if que == "wifi":
             return self._json(consola_sistema.redes_wifi())
+        if que == "entrenamiento/guardados":
+            return self._json(entrenamiento.guardados())
+        m = re.fullmatch(r"entrenamiento(?:/([a-z0-9_]+))?", que)     # /sistema/entrenamiento[/<mapa>]
+        if m:
+            return self._json(entrenamiento.estado(m.group(1)))
         if que.startswith("mapa/") and que.endswith("/grilla"):
             g = consola_sistema.grilla_mapa(que[len("mapa/"):-len("/grilla")])
             if g is None:
@@ -566,6 +572,35 @@ class Manejador(BaseHTTPRequestHandler):
             guardar_clave(nueva)
             log(f"Clave cambiada desde {self.client_address[0]}.")
             return self._json({"ok": True})
+        if que == "entrenamiento":
+            accion = datos.get("accion")
+            if accion == "empezar":
+                error = entrenamiento.empezar(str(datos.get("mapa", "")), str(datos.get("nivel", "normal")))
+                if not error:
+                    log(f"Entrenamiento en el simulador: {datos.get('mapa')} ({datos.get('nivel')}) desde {self.client_address[0]}.")
+                return self._json({"ok": error is None, "error": error} if error else {"ok": True})
+            if accion == "cancelar":
+                return self._json({"ok": entrenamiento.cancelar()})
+            if accion == "guardar":
+                ok, texto, gid = entrenamiento.guardar(str(datos.get("mapa", "")), datos.get("nombre", ""))
+                return self._json({"ok": ok, "texto" if ok else "error": texto, "id": gid})
+            if accion == "enlazar":
+                ok, texto, estado = entrenamiento.enlazar(str(datos.get("id", "")), datos.get("ruedas_en_el_aire"))
+                if ok:
+                    log(f"Entrenamiento guardado {datos.get('id')}: {estado} (desde {self.client_address[0]}).")
+                return self._json({"ok": ok, "texto" if ok else "error": texto, "estado": estado})
+            if accion == "cancelar_envio":
+                ok, texto = entrenamiento.cancelar_envio(str(datos.get("id", "")))
+                return self._json({"ok": ok, "texto" if ok else "error": texto})
+            if accion in ("aplicar", "deshacer"):
+                if accion == "aplicar":
+                    ok, texto = entrenamiento.aplicar(str(datos.get("mapa", "")), datos.get("ruedas_en_el_aire"))
+                else:
+                    ok, texto = entrenamiento.deshacer()
+                if ok:
+                    log(f"Entrenamiento: {accion} ({datos.get('mapa', '')}) desde {self.client_address[0]}: {texto}")
+                return self._json({"ok": ok, "texto" if ok else "error": texto})
+            return self._json({"ok": False, "error": "Acción desconocida."}, 400)
         m = re.fullmatch(r"mapa/([a-z0-9_]+)/borrar", que)
         if m:
             ok, texto = consola_sistema.borrar_mapa(m.group(1))
@@ -601,6 +636,7 @@ def main():
     conf = leer_conf()
     puerto = int(os.environ.get("PANEL_URL_PUERTO") or conf.get("PANEL_URL_PUERTO") or 6080)
     servidor = Servidor(("0.0.0.0", puerto), Manejador)
+    entrenamiento.iniciar_vigilante()   # enlaza solo el entrenamiento pendiente cuando la ESP32 vuelve
     modo = "SIN pedir clave (PANEL_URL_CLAVE=no)" if sin_clave() else \
         ("con clave" if hay_clave() else "SIN clave creada")
     log(f"Consola en el puerto {puerto} ({modo}).")

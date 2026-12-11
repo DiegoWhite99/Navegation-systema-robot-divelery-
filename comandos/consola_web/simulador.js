@@ -1,6 +1,9 @@
 // Simulador: un Robot Delivery virtual en 3D (WebGL, sin librerías) que anda sobre un mapa guardado
 // (el plano de navegación de un mapa 3D o unido, o la grilla de un mapa 2D) o sobre una casa de
-// demostración (por defecto, la casa real: el mapa unido más nuevo; se cambia solo al unir uno nuevo). Se maneja con las mismas teclas del Cockpit (W A S D, Q E) o se le manda a un punto
+// demostración (por defecto, la casa real: el mapa unido más nuevo; se cambia solo al unir uno nuevo).
+// NADIE lo maneja: el entrenamiento (navegacion/entrenar_sim.py, en la Orin, sin el robot) hace que el
+// agente de verdad recorra solo el mapa; aquí se ven sus rutas aprendidas, el robot virtual las recorre
+// solo a su velocidad segura y, con revisión, «Aplicar al robot» pasa lo aprendido a robot.conf. Antes se manejaba
 // con un clic / a un lugar de entrega: planea con A* sobre la grilla inflada por el ancho del robot
 // (+ 6 cm, como fronteras.py) y sigue el camino. LIDAR simulado de 180 rayos como el X2.
 // NUNCA habla con los motores: todo pasa en el navegador.
@@ -164,6 +167,10 @@
   // mapa de la casa real: el unido más nuevo (o, sin unidos, el mapa con plano más nuevo). Mientras la
   // persona no escoja otro a mano, el simulador lo sigue: al hacerse una unión nueva, se cambia solo.
   let mapaReal = '', aMano = false, tLista = 0;
+  // entrenamiento: estado de /sistema/entrenamiento/<mapa>, rutas aprendidas y cola de «Recorrer todas»
+  let ent = null, tEnt = 0, rutasApr = [], rutasBuf = null, cola = [], nivelEnt = 'normal';
+  // pestaña «Guardados»: entrenamientos guardados sin el robot y «Aceptar y enlazar»
+  let tabEnt = 'entrenar', guard = null, tGuard = 0, guardSel = '';
   let infla = null, alcanzable = null;
 
   // ---------------------------------------------------------------- WebGL
@@ -384,10 +391,16 @@
     const r = planear(robot.x, robot.y, x, y);
     if (r.error) { avisar(r.error, 'aviso'); return false; }
     plan = {pts: r.pts, i: 1, nombre: nombre || 'un punto marcado', largo: r.largo};
-    meta = r.pts[r.pts.length - 1]; tMeta = performance.now();
+    dibujarPlan(r.pts);
+    estadoTxt = `Yendo a ${plan.nombre}`;
+    return true;
+  }
+  function dibujarPlan(pts) {
+    meta = pts[pts.length - 1]; tMeta = performance.now();
+    if (!gl) return;
     const m = new Malla(), c = col('#a78bfa', 0.9);
-    for (let i = 1; i < r.pts.length; i++) {
-      const [x0, y0] = r.pts[i - 1], [x1, y1] = r.pts[i], dx = x1 - x0, dy = y1 - y0, l = Math.hypot(dx, dy) || 1, nx = -dy / l * 0.03, ny = dx / l * 0.03;
+    for (let i = 1; i < pts.length; i++) {
+      const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], dx = x1 - x0, dy = y1 - y0, l = Math.hypot(dx, dy) || 1, nx = -dy / l * 0.03, ny = dx / l * 0.03;
       m.quad([x0 + nx, y0 + ny, 0.012], [x0 - nx, y0 - ny, 0.012], [x1 - nx, y1 - ny, 0.012], [x1 + nx, y1 + ny, 0.012], [0, 0, 1], c);
     }
     caminoBuf = subir(m, undefined, caminoBuf);
@@ -396,10 +409,8 @@
     mm.cilindro(0, 0, 0, 0.02, 0.7, 'z', col('#c4b5fd'), col('#c4b5fd'), 8);
     mm.caja(0, 0, 0.7, 0.14, 0.14, 0.12, col('#d97706'), col('#fbbf24'), true);   // la caja del pedido
     metaBuf = subir(mm, undefined, metaBuf);
-    estadoTxt = `Yendo a ${plan.nombre}`;
-    return true;
   }
-  function cancelarPlan(motivo) { plan = null; meta = null; if (caminoBuf) caminoBuf.n = 0; if (metaBuf) metaBuf.n = 0; estadoTxt = motivo || 'Manual'; }
+  function cancelarPlan(motivo) { plan = null; meta = null; if (caminoBuf) caminoBuf.n = 0; if (metaBuf) metaBuf.n = 0; estadoTxt = motivo || 'Esperando'; }
 
   // ---------------------------------------------------------------- física y control
   function choca(x, y, th) {
@@ -407,24 +418,6 @@
     for (let u = -L; u <= L + 1e-6; u += Math.min(paso, L)) for (const v of [-W, W]) if (ocupado(x + c * u - s * v, y + s * u + c * v)) return true;
     for (let v = -W; v <= W + 1e-6; v += Math.min(paso, W)) for (const u of [-L, L]) if (ocupado(x + c * u - s * v, y + s * u + c * v)) return true;
     return false;
-  }
-  // mismas órdenes que el firmware: FWD, REV, LEFT/RIGHT (arco, rueda de adentro a 1/3), ROTL/ROTR
-  function ordenManual() {
-    const t = teclas, w = t.has('w'), s = t.has('s'), a = t.has('a'), d = t.has('d'), q = t.has('q'), e = t.has('e');
-    if (s && !w) return 'REV'; if (q && !e) return 'ROTL'; if (e && !q) return 'ROTR';
-    if (a && !d) return 'LEFT'; if (d && !a) return 'RIGHT'; if (w) return 'FWD'; return null;
-  }
-  function objetivoVel(orden) {
-    const vmax = 0.9 * vel / 100, B = med.ancho * 0.85;
-    switch (orden) {
-      case 'FWD': return [vmax, 0];
-      case 'REV': return [-vmax * 0.6, 0];
-      case 'LEFT': return [vmax * 2 / 3, vmax * 2 / 3 / B];
-      case 'RIGHT': return [vmax * 2 / 3, -vmax * 2 / 3 / B];
-      case 'ROTL': return [0, 1.2 * vmax / B];
-      case 'ROTR': return [0, -1.2 * vmax / B];
-      default: return [0, 0];
-    }
   }
   function seguirPlan() {
     if (!plan) return [0, 0];
@@ -435,8 +428,12 @@
     const fin = plan.i === plan.pts.length - 1;
     if (fin && dist < 0.1) {
       const seg = ((performance.now() - tMeta) / 1000).toFixed(1);
-      entregas++; avisar(`Entrega en ${plan.nombre}: ${seg} s, ${plan.largo.toFixed(1)} m.`, 'ok');
-      cancelarPlan(`Llegó a ${plan.nombre}`); return [0, 0];
+      entregas++;
+      if (!cola.length) avisar(`Llegó a ${plan.nombre}: ${seg} s, ${plan.largo.toFixed(1)} m.`, 'ok');
+      cancelarPlan(`Llegó a ${plan.nombre}`);
+      if (cola.length) { const k = cola.shift(); setTimeout(() => { if (vivo && !plan) recorrerRuta(k, true); }, 600); }
+      else if (entregas > 1) estadoTxt = `Recorrió ${entregas} rutas`;
+      return [0, 0];
     }
     const err = angNorm(Math.atan2(dy, dx) - robot.th);
     if (Math.abs(err) > 0.7) return [0, Math.sign(err) * 1.2 * vmax / B];      // gira en el sitio
@@ -444,9 +441,7 @@
     return [v, Math.max(-2, Math.min(2, 2.2 * err))];
   }
   function paso(dt) {
-    const orden = ordenManual();
-    if (orden && plan) cancelarPlan('Manual');
-    const [vt, wt] = orden ? objetivoVel(orden) : seguirPlan();
+    const [vt, wt] = seguirPlan();
     const k = 1 - Math.exp(-dt / 0.22);                    // inercia (~0.2 s, como el retardo del agente)
     robot.v += (vt - robot.v) * k; robot.w += (wt - robot.w) * k;
     const th = robot.th + robot.w * dt, x = robot.x + Math.cos(th) * robot.v * dt, y = robot.y + Math.sin(th) * robot.v * dt;
@@ -497,7 +492,7 @@
     if (!vivo) return;
     raf = requestAnimationFrame(cuadro);
     const dt = Math.min(0.3, (t - (tAnt || t)) / 1000); tAnt = t;
-    seguirMapaReal();
+    seguirMapaReal(); sondearEntreno(); sondearGuardados();
     if (!mundo) return;
     const pasos = Math.max(1, Math.ceil(dt / 0.0125));
     for (let k = 0; k < pasos; k++) paso(dt / pasos);
@@ -521,6 +516,7 @@
       rastroBuf = subir(m, gl.LINES, rastroBuf);
     }
     dibujar(rastroBuf, ID, 1, true);
+    dibujar(rutasBuf, ID, 1, true);
     dibujar(caminoBuf, ID, 0.9, true);
     if (metaBuf && meta) { const s = 1 + 0.08 * Math.sin(t / 220); dibujar(metaBuf, M4.mul(M4.pose(meta[0], meta[1], 0, t / 900), new Float32Array([s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])), 0.35, true); }
     // sombra y robot
@@ -608,6 +604,10 @@
     for (let y = Math.ceil(oy); y <= oy + Hm; y++) { g.moveTo(ox, y); g.lineTo(ox + Wm, y); }
     g.stroke();
     if (rastro.length > 1) { g.strokeStyle = 'rgba(56,189,248,.6)'; g.lineWidth = 0.02; g.beginPath(); g.moveTo(...rastro[0]); for (const q of rastro) g.lineTo(q[0], q[1]); g.stroke(); }
+    for (const r of rutasApr) {
+      g.strokeStyle = r.aprobada ? 'rgba(34,197,94,.55)' : 'rgba(239,68,68,.55)'; g.lineWidth = 0.025; g.setLineDash([0.08, 0.06]);
+      g.beginPath(); r.puntos.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.stroke(); g.setLineDash([]);
+    }
     if (plan) { g.strokeStyle = 'rgba(167,139,250,.95)'; g.lineWidth = 0.06; g.lineJoin = 'round'; g.beginPath(); g.moveTo(robot.x, robot.y); for (const q of plan.pts.slice(plan.i)) g.lineTo(q[0], q[1]); g.stroke(); }
     if (meta) { g.fillStyle = 'rgba(124,58,237,.45)'; g.beginPath(); g.arc(meta[0], meta[1], 0.16 * (1 + 0.08 * Math.sin(t / 220)), 0, 7); g.fill(); }
     g.setTransform(...afin(1, 0, 0, 0.41));
@@ -691,7 +691,6 @@
     const frente = rayos.filter(r => Math.abs(angNorm(r[0])) < 0.35 && r[2]).reduce((m, r) => Math.min(m, r[1]), 99);
     $('simFrente').textContent = frente < 99 ? frente.toFixed(2) + ' m' : 'libre';
     $('simPose').textContent = `x ${robot.x.toFixed(2)} · y ${robot.y.toFixed(2)} · ${Math.round(robot.th * 180 / Math.PI)}°`;
-    $$('#simPad [data-k]').forEach(b => b.classList.toggle('on', teclas.has(b.dataset.k)));
   }
   function pintarRadar() {
     const c = $('cvSimRadar'), dpr = Math.min(devicePixelRatio || 1, 2), r = c.getBoundingClientRect();
@@ -710,10 +709,6 @@
     g.fillStyle = '#fff'; g.beginPath(); g.moveTo(cx, cy - L / 2 - 6); g.lineTo(cx - 4, cy - L / 2); g.lineTo(cx + 4, cy - L / 2); g.fill();
   }
   function pintarLugares() {
-    const l = (mundo && mundo.lugares) || [];
-    $('simLugares').innerHTML = l.length ? l.map((p, i) => `<button class="item clic" data-lugar="${i}"><span class="pin-n">${i + 1}</span><div class="n"><b>${esc(p.nombre)}</b><small>x ${fmt(p.x, 1)} · y ${fmt(p.y, 1)} m</small></div>${ic('play')}</button>`).join('')
-      : '<div class="vacio-txt">Este mapa no tiene lugares de entrega marcados: usa «Entrega al azar» o haz clic en el piso.</div>';
-    $$('#simLugares [data-lugar]').forEach(b => b.addEventListener('click', () => { const p = l[+b.dataset.lugar]; irA(p.x, p.y, p.nombre); }));
     const m = mundo || {};
     $('simInfoMapa').innerHTML = mundo ? `${fmt(m.w * m.res, 1)} × ${fmt(m.h * m.res, 1)} m · celda ${Math.round(m.res * 100)} cm · <b>${fmt(m.navegable, 1)} m²</b> donde cabe el robot` : '';
   }
@@ -786,6 +781,7 @@
     mallas.sombra = subir(sb);
     construirMundo(m);
     $('simVacio').hidden = true;
+    cola = []; ent = null; tEnt = 0; rutasApr = []; armarRutas(); pintarEntreno();
     const k = m.calificacion;
     etiqueta('eSimMapa', k ? {verde: 'ok', amarillo: 'aviso', rojo: 'mal'}[k.semaforo] : 'acento',
       k ? `Calidad ${({verde: 'buena', amarillo: 'regular', rojo: 'mala'})[k.semaforo]}` : (m.demo ? 'Demostración' : 'Sin calificar'));
@@ -812,30 +808,218 @@
       if (modoCam !== 'arriba') cam.pitch = Math.max(0.12, Math.min(1.45, cam.pitch + dy * 0.006));
     });
     cv.addEventListener('pointerup', e => {
-      if (arr && arr.mov < 4 && mundo) { const p = puntoEnPiso(e); if (p) irA(p[0], p[1]); }
       arr = null;
     });
     cv.addEventListener('wheel', e => { e.preventDefault(); cam.dist = Math.max(0.8, Math.min(40, cam.dist * (e.deltaY > 0 ? 1.12 : 0.89))); }, {passive: false});
     cv.addEventListener('contextmenu', e => e.preventDefault());
   }
-  const TECLAS_SIM = {w: 'w', a: 'a', s: 's', d: 'd', q: 'q', e: 'e', arrowup: 'w', arrowleft: 'a', arrowdown: 's', arrowright: 'd'};
   const escribiendo = el => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
   addEventListener('keydown', e => {
     if (RD.pagina !== 'simulador' || escribiendo(e.target) || e.ctrlKey || e.metaKey || e.altKey || !$('velo').hidden) return;
     const k = (e.key || '').toLowerCase();
-    if (TECLAS_SIM[k]) { teclas.add(TECLAS_SIM[k]); e.preventDefault(); }
-    else if (k === 'x') { teclas.clear(); cancelarPlan('Detenido'); }
-    else if (k >= '1' && k <= '4') ponerVel({1: 20, 2: 35, 3: 50, 4: 80}[k]);
+    if (k === 'x') { cola = []; cancelarPlan('Detenido'); }
     else if (k === 'c') ponerCam({seguir: 'orbita', orbita: 'arriba', arriba: 'seguir'}[modoCam]);
   });
-  addEventListener('keyup', e => { const k = TECLAS_SIM[(e.key || '').toLowerCase()]; if (k) teclas.delete(k); });
-  addEventListener('blur', () => teclas.clear());
-  function ponerVel(v) { vel = v; $$('#simVelSel [data-vel]').forEach(b => b.classList.toggle('on', +b.dataset.vel === v)); }
   function ponerCam(m) {
     modoCam = m;
     if (m === 'arriba') cam.dist = Math.max(cam.dist, 7);
     if (m === 'seguir') { cam.dist = Math.min(cam.dist, 4); cam.pitch = 0.55; }
     $$('#simCam [data-cam]').forEach(b => b.classList.toggle('on', b.dataset.cam === m));
+  }
+
+  // ---------------------------------------------------------------- entrenamiento (sin el robot)
+  async function sondearEntreno() {
+    if (!vivo || !selBase) return;
+    const ahora = performance.now(), cada = ent && ent.corriendo ? 1500 : 8000;
+    if (tEnt && ahora - tEnt < cada) return;
+    tEnt = ahora;
+    const base = selBase, r = await pedir('/sistema/entrenamiento/' + base);
+    if (base !== selBase || !r || r.error) { if (r && r.error === 'no existe') { ent = {falta: true}; pintarEntreno(); } return; }
+    const antes = ent && ent.resultado && ent.resultado.fecha, termino = ent && ent.corriendo && !r.corriendo;
+    ent = r;
+    if ((r.resultado && r.resultado.fecha) !== antes) armarRutas();
+    if (termino && r.avance) avisar(r.avance.texto || 'Terminó el entrenamiento.', r.avance.estado === 'listo' ? 'ok' : 'aviso');
+    pintarEntreno();
+  }
+  function armarRutas() {
+    rutasApr = ((ent && ent.resultado && ent.resultado.mapa === selBase && ent.resultado.rutas) || []).filter(r => r.puntos && r.puntos.length > 1);
+    if (!gl) return;
+    const m = new Malla(), ok = col('#22c55e', 0.75), mal = col('#ef4444', 0.75);
+    for (const r of rutasApr) for (let i = 1; i < r.puntos.length; i++) {
+      const c = r.aprobada ? ok : mal;
+      m.v(r.puntos[i - 1][0], r.puntos[i - 1][1], 0.01, 0, 0, 1, c); m.v(r.puntos[i][0], r.puntos[i][1], 0.01, 0, 0, 1, c);
+    }
+    rutasBuf = subir(m, gl.LINES, rutasBuf);
+  }
+  async function entrenar() {
+    if (!selBase) { avisar('El entrenamiento necesita un mapa real: escoge uno en Escena.', 'aviso'); return; }
+    $('bEntrenar').disabled = true;
+    const r = await pedir('/sistema/entrenamiento', {accion: 'empezar', mapa: selBase, nivel: nivelEnt});
+    $('bEntrenar').disabled = false;
+    if (r.error === 'no existe') { avisar('Falta reiniciar la consola (systemctl --user restart robot-panel-url) para entrenar.', 'mal'); return; }
+    if (!r.ok) { avisar(r.error || 'No pude empezar el entrenamiento.', 'mal'); return; }
+    avisar('Entrenando en el simulador: el robot real no se mueve.', 'ok');
+    tEnt = 0;
+  }
+  function recorrerRuta(k, enCola) {
+    const r = rutasApr[k];
+    if (!r || !mundo) return;
+    if (!enCola) cola = [];
+    const p = r.puntos, [x0, y0] = p[0];
+    if (Math.hypot(robot.x - x0, robot.y - y0) > 0.3) {          // empieza donde empieza la ruta
+      ponerRobot(x0, y0, Math.atan2(p[1][1] - y0, p[1][0] - x0));
+      cam.tx = x0; cam.ty = y0;
+    }
+    vel = r.vel_segura || 15;                                        // a la velocidad que aprendió
+    plan = {pts: p, i: 1, nombre: `${r.hasta} (desde ${r.desde})`, largo: r.largo_m};
+    dibujarPlan(p);
+    estadoTxt = `Ruta ${r.desde} → ${r.hasta}`;
+  }
+  function recorrerTodas() {
+    const ok = rutasApr.map((r, i) => r.aprobada ? i : -1).filter(i => i >= 0);
+    if (!ok.length) { avisar('No hay rutas aprobadas para recorrer.', 'aviso'); return; }
+    entregas = 0;
+    recorrerRuta(ok[0]); cola = ok.slice(1);
+  }
+  const NOMBRES_CONF = {AGENTE_VEL: 'Velocidad al avanzar', AGENTE_VEL_MIN: 'Velocidad cerca de obstáculos', AGENTE_VEL_GIRO: 'Velocidad al girar',
+    AGENTE_MARGEN: 'Margen a los costados', AGENTE_MARGEN_DURO: 'Margen que lo detiene', AGENTE_D_PARAR: 'Distancia de frenado',
+    AGENTE_D_LENTO: 'Distancia para ir lento', AGENTE_D_LIBRE: 'Espacio libre de un rumbo', AGENTE_ESPERA_S: 'Espera ante un obstáculo',
+    AGENTE_RETARDO_S: 'Retardo de red y motores', AGENTE_VEL_TOPE: 'Tope de velocidad (ESP32)', AGENTE_VEL_GIRO_TOPE: 'Tope de giro (ESP32)'};
+  // distancias en cm (más fáciles de leer que 0.084 m), tiempos en s con 2 decimales, velocidades en %
+  const valorConf = (k, v) => v == null || v === '' ? '—' : /VEL/.test(k) ? `${Math.round(+v)} %` : /_S$/.test(k) ? `${(+v).toFixed(2)} s` : `${Math.round(+v * 100)} cm`;
+  function pintarEntreno() {
+    const e = ent || {}, av = e.avance || {}, corriendo = !!e.corriendo, res = e.resultado;
+    $('bEntrenar').hidden = corriendo; $('bEntCancelar').hidden = !corriendo;
+    $('bEntrenar').disabled = !selBase;
+    $$('#entNivel button').forEach(b => { b.disabled = corriendo; });
+    $('entAvance').hidden = !corriendo;
+    if (corriendo) {
+      $('entBarra').style.width = Math.round((av.avance || 0) * 100) + '%';
+      const m = av.mejor;
+      $('entTxt').textContent = `${av.texto || 'Preparando…'}${av.segundos != null ? ` · ${av.segundos} s` : ''}${m ? ` · mejor nota ${m.nota}` : ''}`;
+    }
+    const et = corriendo ? ['acento', 'Entrenando'] : !selBase ? ['', 'Sin mapa real'] : e.falta ? ['aviso', 'Reinicia la consola']
+      : res ? (res.listo_para_aplicar ? ['ok', 'Listo'] : ['aviso', 'Revisar']) : ['', 'Sin entrenar'];
+    etiqueta('eEntreno', et[0], et[1]);
+    if (!selBase) { $('entResultado').innerHTML = '<p class="sim-nota">Escoge un mapa real (unido) en Escena para entrenar.</p>'; return; }
+    if (!res) {
+      $('entResultado').innerHTML = `<p class="sim-nota">${corriendo ? 'Cuando termine, aquí aparecen las rutas aprendidas y los ajustes.' : 'Este mapa todavía no tiene entrenamiento. «Normal» tarda unos 8 minutos; el robot real no se mueve.'}</p>`;
+      return;
+    }
+    const a = res.actual || {}, b = res.aprendido || {}, pct = x => Math.round((x || 0) * 100) + ' %';
+    const aprob = (res.rutas || []).filter(r => r.aprobada).length;
+    const ap = e.aplicado && e.aplicado.mapa === selBase && e.aplicado.entrenamiento === res.fecha ? e.aplicado : null;
+    const cambios = Object.entries(b.conf || {}).concat([['AGENTE_VEL_TOPE', (res.limites_esp32 || {}).vel_max_pct], ['AGENTE_VEL_GIRO_TOPE', (res.limites_esp32 || {}).vel_giro_max_pct]])
+      .map(([k, v]) => [k, (a.conf || {})[k], v]);
+    $('entResultado').innerHTML = `
+      <div class="ent-comp">
+        <div><small>Ajustes actuales</small><b>${fmt(a.nota, 0)}</b><span>llega ${pct(a.exito)} · ${a.choques ?? '—'} choques</span></div>
+        <div class="${res.listo_para_aplicar ? 'ok' : 'aviso'}"><small>Aprendido</small><b>${fmt(b.nota, 0)}</b><span>llega ${pct(b.exito)} · ${b.choques ?? '—'} choques</span></div>
+      </div>
+      <p class="sim-nota">${esc(res.fecha || '')} · ${res.recorridos} recorridos en ${Math.round((res.segundos || 0) / 60)} min${res.mejora ? ` · ${res.mejora > 0 ? '+' : ''}${res.mejora} puntos` : ''}</p>
+      <div class="sub">Rutas aprendidas · ${aprob} de ${(res.rutas || []).length}</div>
+      <div class="lista ent-rutas">${rutasApr.map((r, i) => `
+        <button class="item clic ${r.aprobada ? '' : 'suelto'}" data-ruta="${i}" title="${r.aprobada ? 'El robot virtual la recorre solo' : 'No pasó en todas las pruebas: ' + (r.holgura_min_m < 0.05 ? 'paso muy angosto' : 'falló alguna vez')}">
+          <span class="punto ${r.aprobada ? 'ok' : 'mal'}"></span>
+          <div class="n"><b>${esc(r.desde)} → ${esc(r.hasta)}</b><small>${fmt(r.largo_m, 1)} m · ${r.vel_segura ? r.vel_segura + ' %' : 'sin velocidad segura'} · holgura ${Math.round((r.holgura_min_m || 0) * 100)} cm</small></div>${ic('play')}</button>`).join('')}</div>
+      <div class="botones"><button class="btn chico" id="bEntDetener">${ic('cuadrado')}Detener</button><button class="btn chico primario" id="bEntTodas">${ic('play')}Recorrer todas</button></div>
+      <div class="sub">Guardar sin el robot</div>
+      <div class="ent-guardar"><input class="campo" id="entNombre" maxlength="40" placeholder="Nombre (opcional)" aria-label="Nombre del entrenamiento">
+        <button class="btn chico" id="bEntGuardar">${ic('disco')}Guardar</button></div>
+      <div class="sub">Pasar al robot real</div>
+      ${ap ? `<div class="ent-aplicado"><b>Aplicado el ${esc(ap.aplicado)}</b><small>${Object.keys(ap.despues || {}).length} ajustes en robot.conf · ${ap.rutas} rutas. El tope de velocidad lo usa robot-web desde su próximo reinicio.</small>
+          <div class="botones"><button class="btn chico" id="bEntDeshacer">${ic('refrescar')}Deshacer</button></div></div>`
+        : `<dl class="pares ent-cambios">${cambios.map(([k, v0, v1]) => `<dt>${esc(NOMBRES_CONF[k] || k)}</dt><dd>${v0 != null && valorConf(k, v0) !== valorConf(k, v1) ? `<s>${valorConf(k, v0)}</s> → ` : ''}${valorConf(k, v1)}</dd>`).join('')}</dl>
+          <p class="sim-nota">La ESP32 recibe solo el tope de velocidad, a través del puente; el PWM del firmware sigue limitado a 0.6 V y el STOP y el watchdog no cambian.</p>
+          ${res.listo_para_aplicar ? `<label class="ent-check"><input type="checkbox" id="chkAire"> La primera prueba real va con las <b>ruedas en el aire</b></label>
+          <div class="botones"><button class="btn chico primario" id="bEntAplicar" disabled>${ic('check')}Aplicar al robot</button></div>`
+          : '<p class="sim-nota tenue">Todavía no se puede aplicar: chocó o llegó a menos del 90 %. Entrena otra vez (mejor en «Completo»).</p>'}`}`;
+    $$('#entResultado [data-ruta]').forEach(x => x.addEventListener('click', () => recorrerRuta(+x.dataset.ruta)));
+    $('bEntDetener').addEventListener('click', () => { cola = []; cancelarPlan('Detenido'); });
+    $('bEntTodas').addEventListener('click', recorrerTodas);
+    $('bEntGuardar').addEventListener('click', async () => {
+      const r = await pedir('/sistema/entrenamiento', {accion: 'guardar', mapa: selBase, nombre: $('entNombre').value});
+      if (r.error === 'no existe') { avisar('Falta reiniciar la consola para guardar entrenamientos.', 'mal'); return; }
+      avisar(r.ok ? r.texto : (r.error || 'No se pudo guardar.'), r.ok ? 'ok' : 'mal');
+      if (r.ok) { guardSel = r.id; tGuard = 0; ponerTab('guardados'); }
+    });
+    const chk = $('chkAire'), bA = $('bEntAplicar'), bD = $('bEntDeshacer');
+    if (chk) chk.addEventListener('change', () => { bA.disabled = !chk.checked; });
+    if (bA) bA.addEventListener('click', async () => {
+      bA.disabled = true;
+      const r = await pedir('/sistema/entrenamiento', {accion: 'aplicar', mapa: selBase, ruedas_en_el_aire: chk.checked});
+      avisar(r.ok ? r.texto : (r.error || 'No se pudo aplicar.'), r.ok ? 'ok' : 'mal');
+      tEnt = 0; sondearEntreno();
+    });
+    if (bD) bD.addEventListener('click', async () => {
+      const r = await pedir('/sistema/entrenamiento', {accion: 'deshacer'});
+      avisar(r.ok ? r.texto : (r.error || 'No se pudo deshacer.'), r.ok ? 'ok' : 'mal');
+      tEnt = 0; sondearEntreno();
+    });
+  }
+
+  function ponerTab(t) {
+    tabEnt = t;
+    $$('#entTabs [data-tab]').forEach(b => { b.classList.toggle('on', b.dataset.tab === t); b.setAttribute('aria-selected', b.dataset.tab === t); });
+    $('entTabEntrenar').hidden = t !== 'entrenar'; $('entTabGuardados').hidden = t !== 'guardados';
+    if (t === 'guardados') { tGuard = 0; sondearGuardados(); }
+  }
+  async function sondearGuardados() {
+    if (!vivo) return;
+    const ahora = performance.now(), cada = tabEnt === 'guardados' ? 3000 : 15000;
+    if (tGuard && ahora - tGuard < cada) return;
+    tGuard = ahora;
+    const r = await pedir('/sistema/entrenamiento/guardados');
+    if (!r || r.error) { if (r && r.error === 'no existe') { guard = {falta: true}; pintarGuardados(); } return; }
+    const antes = guard && !guard.falta ? Object.fromEntries((guard.guardados || []).map(g => [g.id, g.estado])) : null;
+    guard = r;
+    if (antes) for (const g of r.guardados) if (antes[g.id] === 'pendiente' && g.estado === 'enlazado') avisar(`«${g.nombre}» ya quedó enlazado con el robot.`, 'ok');
+    pintarGuardados();
+  }
+  const ESTADOS_G = {guardado: ['', 'Guardado'], pendiente: ['aviso', 'Pendiente de enlazar'], enlazado: ['ok', 'Enlazado'], error: ['mal', 'Error']};
+  function pintarGuardados() {
+    const g = guard || {}, lista = g.guardados || [];
+    $('entNGuard').textContent = lista.length ? lista.length : '';
+    if (g.falta) { $('entGuardados').innerHTML = '<p class="sim-nota tenue">Falta reiniciar la consola (systemctl --user restart robot-panel-url).</p>'; $('entRobot').innerHTML = ''; return; }
+    const rb = g.robot || {};
+    $('entRobot').innerHTML = guard ? `<span class="punto ${rb.en_linea ? 'ok' : 'mal'}"></span><div><b>Robot ${rb.en_linea ? 'en línea' : 'sin conexión'}</b><small>${esc(rb.texto || '')}</small></div>` : '';
+    if (!lista.length) { $('entGuardados').innerHTML = '<div class="vacio-txt">No hay entrenamientos guardados. En «Entrenar», cuando termine uno, usa «Guardar».</div>'; return; }
+    if (!lista.some(x => x.id === guardSel)) guardSel = lista[0].id;
+    const pct = x => Math.round((x || 0) * 100) + ' %';
+    $('entGuardados').innerHTML = lista.map(x => {
+      const [cls, txt] = ESTADOS_G[x.estado] || ['', x.estado], abierto = x.id === guardSel;
+      const lim = x.limites_esp32 || {}, antes = x.conf_antes || {};
+      const cambios = Object.entries(x.conf || {}).concat([['AGENTE_VEL_TOPE', lim.vel_max_pct], ['AGENTE_VEL_GIRO_TOPE', lim.vel_giro_max_pct]]);
+      return `<div class="ent-g ${abierto ? 'abierto' : ''} ${cls}" data-g="${esc(x.id)}">
+        <button class="ent-g-cab" data-abrir="${esc(x.id)}" aria-expanded="${abierto}">
+          <div class="n"><b>${esc(x.nombre)}</b><small>${esc(x.mapa_nombre || x.mapa)} · ${esc(x.creado || '')}</small></div>
+          <span class="etiqueta ${cls}">${esc(txt)}</span>
+        </button>
+        ${abierto ? `<div class="ent-g-det">
+          <div class="ent-comp"><div><small>Antes</small><b>${fmt(x.nota_antes, 0)}</b></div>
+            <div class="${x.listo_para_aplicar ? 'ok' : 'aviso'}"><small>Aprendido</small><b>${fmt(x.nota, 0)}</b><span>llega ${pct(x.exito)} · ${x.choques ?? '—'} choques · ${x.rutas}/${x.rutas_total} rutas</span></div></div>
+          ${x.ultimo ? `<p class="sim-nota">${esc(x.ultimo)}</p>` : ''}
+          <dl class="pares ent-cambios">${cambios.map(([k, v1]) => { const v0 = antes[k]; return `<dt>${esc(NOMBRES_CONF[k] || k)}</dt><dd>${v0 != null && valorConf(k, v0) !== valorConf(k, v1) ? `<s>${valorConf(k, v0)}</s> → ` : ''}${valorConf(k, v1)}</dd>`; }).join('')}</dl>
+          ${x.estado === 'pendiente' ? `<div class="botones"><button class="btn chico" data-cancelar="${esc(x.id)}">${ic('x')}Cancelar envío</button></div>`
+            : x.estado === 'enlazado' ? `<p class="sim-nota">Enlazado el ${esc(x.enlazado || '')}. Para volver a lo de antes: pestaña Entrenar → «Deshacer».</p>`
+            : x.listo_para_aplicar ? `<label class="ent-check"><input type="checkbox" data-aire="${esc(x.id)}"> La primera prueba real va con las <b>ruedas en el aire</b></label>
+              <div class="botones"><button class="btn chico primario" data-enlazar="${esc(x.id)}" disabled>${ic('usb')}Aceptar y enlazar</button></div>`
+            : '<p class="sim-nota tenue">No quedó listo (chocó o llegó a menos del 90 %): no se puede enlazar.</p>'}
+        </div>` : ''}</div>`;
+    }).join('');
+    $$('#entGuardados [data-abrir]').forEach(b => b.addEventListener('click', () => { guardSel = guardSel === b.dataset.abrir ? '' : b.dataset.abrir; pintarGuardados(); }));
+    $$('#entGuardados [data-aire]').forEach(c => c.addEventListener('change', () => { const b = $('entGuardados').querySelector(`[data-enlazar="${c.dataset.aire}"]`); if (b) b.disabled = !c.checked; }));
+    $$('#entGuardados [data-enlazar]').forEach(b => b.addEventListener('click', async () => {
+      b.disabled = true;
+      const r = await pedir('/sistema/entrenamiento', {accion: 'enlazar', id: b.dataset.enlazar, ruedas_en_el_aire: true});
+      avisar(r.ok ? r.texto : (r.error || 'No se pudo enlazar.'), r.ok ? (r.estado === 'pendiente' ? 'aviso' : 'ok') : 'mal');
+      tGuard = 0; tEnt = 0; sondearGuardados();
+    }));
+    $$('#entGuardados [data-cancelar]').forEach(b => b.addEventListener('click', async () => {
+      const r = await pedir('/sistema/entrenamiento', {accion: 'cancelar_envio', id: b.dataset.cancelar});
+      avisar(r.ok ? r.texto : (r.error || 'No se pudo cancelar.'), r.ok ? 'ok' : 'mal');
+      tGuard = 0; sondearGuardados();
+    }));
   }
 
   let listo = false;
@@ -848,22 +1032,20 @@
     }
     eventosRaton();
     $('simMapa').addEventListener('change', () => { aMano = $('simMapa').value !== mapaReal; cargarMapa($('simMapa').value); });
-    $('bSimAzar').addEventListener('click', entregaAzar);
-    $('bSimParar').addEventListener('click', () => { teclas.clear(); cancelarPlan('Detenido'); });
+    $$('#entNivel [data-nivel]').forEach(b => b.addEventListener('click', () => {
+      nivelEnt = b.dataset.nivel; $$('#entNivel [data-nivel]').forEach(x => x.classList.toggle('on', x === b));
+    }));
+    $('bEntrenar').addEventListener('click', entrenar);
+    $$('#entTabs [data-tab]').forEach(b => b.addEventListener('click', () => ponerTab(b.dataset.tab)));
+    $('bEntCancelar').addEventListener('click', async () => { await pedir('/sistema/entrenamiento', {accion: 'cancelar'}); tEnt = 0; });
     $('bSimReiniciar').addEventListener('click', () => { if (mundo) construirMundo(mundo); });
     $('bSimLidar').addEventListener('click', () => { verLidar = !verLidar; $('bSimLidar').classList.toggle('on', verLidar); });
-    $$('#simVelSel [data-vel]').forEach(b => b.addEventListener('click', () => ponerVel(+b.dataset.vel)));
     $$('#simCam [data-cam]').forEach(b => b.addEventListener('click', () => ponerCam(b.dataset.cam)));
-    $$('#simPad [data-k]').forEach(b => {
-      const k = b.dataset.k;
-      b.addEventListener('pointerdown', e => { e.preventDefault(); teclas.add(k); b.setPointerCapture(e.pointerId); });
-      for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, () => teclas.delete(k));
-    });
     listo = true;
     return true;
   }
 
-  window.SimPrueba = {n: () => ({ms: msCuadro, paredes: paredes.length, tris: mallas.robot ? mallas.robot.n / 3 : 0, gl: !!gl}), irA: (x, y) => irA(x, y, 'prueba'), estado: () => ({robot: {...robot}, plan: !!plan, entregas, choques, mundo: mundo && {w: mundo.w, h: mundo.h, navegable: mundo.navegable}}), azar: entregaAzar, cam: ponerCam};
+  window.SimPrueba = {n: () => ({ms: msCuadro, paredes: paredes.length, tris: mallas.robot ? mallas.robot.n / 3 : 0, gl: !!gl}), irA: (x, y) => irA(x, y, 'prueba'), ruta: k => recorrerRuta(k), todas: () => recorrerTodas(), ent: () => ent, estado: () => ({robot: {...robot}, plan: !!plan, entregas, choques, mundo: mundo && {w: mundo.w, h: mundo.h, navegable: mundo.navegable}}), azar: entregaAzar, cam: ponerCam};
   registrar('simulador', {
     async entrar(arg) {
       if (!preparar()) return;
@@ -876,6 +1058,6 @@
       if (!mundo || base !== selBase || (mundo.demo && base)) await cargarMapa(base);
       else fijarHash(selBase ? '#simulador/' + selBase : '#simulador');
     },
-    salir() { vivo = false; cancelAnimationFrame(raf); teclas.clear(); },
+    salir() { vivo = false; cancelAnimationFrame(raf); cola = []; },
   });
 })();

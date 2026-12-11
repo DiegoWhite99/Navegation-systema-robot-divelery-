@@ -289,6 +289,38 @@ def pedir_al_panel(pedido):
     os.replace(ruta + ".tmp", ruta)
 
 
+_tope = {"mtime": None, "vel": 40, "giro": 40}
+
+
+def tope_agente(direccion, vel):
+    """Velocidad máxima para las órdenes del agente: AGENTE_VEL_TOPE / AGENTE_VEL_GIRO_TOPE de
+    robot.conf (los escribe «Aplicar al robot» del simulador; 40 % si no están). Se relee solo si
+    robot.conf cambió. El firmware sigue con su tope de PWM."""
+    try:
+        mt = os.path.getmtime(CONF)
+        if mt != _tope["mtime"]:
+            conf, nuevo = {}, {"vel": 40, "giro": 40}
+            with open(CONF, encoding="utf-8") as f:
+                for linea in f:
+                    if "=" in linea and not linea.lstrip().startswith("#"):
+                        k, v = linea.split("=", 1)
+                        conf[k.strip()] = v.strip().strip('"').strip("'")
+            for clave, campo in (("AGENTE_VEL_TOPE", "vel"), ("AGENTE_VEL_GIRO_TOPE", "giro")):
+                try:
+                    nuevo[campo] = max(5, min(40, int(float(conf.get(clave, 40)))))
+                except ValueError:
+                    pass
+            _tope.update(nuevo, mtime=mt)
+    except OSError:
+        pass
+    try:
+        vel = int(vel)
+    except (TypeError, ValueError):
+        return vel                # inválida: el puente la rechaza y frena
+    tope = _tope["giro"] if str(direccion).upper() in ("ROTL", "ROTR", "LEFT", "RIGHT") else _tope["vel"]
+    return min(vel, tope)
+
+
 class ControlAgente:
     """Cuándo puede mover el robot el agente (modo Explorar). Solo con permiso: lo da
     POST /api/agente (explorar) y lo quita cualquier orden de una persona (STOP, manejo manual,
@@ -651,7 +683,10 @@ class Manejador(BaseHTTPRequestHandler):
                         return
                 else:
                     control_agente.humano("Tomaron el control manual: dejo de explorar.")
-                ok = puente.manejar(datos.get("dir"), datos.get("vel", 35))
+                vel = datos.get("vel", 35)
+                if del_agente:            # tope aprendido en el simulador (AGENTE_VEL_TOPE en robot.conf)
+                    vel = tope_agente(datos.get("dir"), vel)
+                ok = puente.manejar(datos.get("dir"), vel)
             elif self.path == "/api/parar":
                 if del_agente and control_agente.humano_manejando():
                     ok = True             # manda una persona: un STOP atrasado del agente no la frena
