@@ -53,6 +53,8 @@ def carpeta_mapa(base):
     return MAPAS_2D if base.startswith("mapa2d_") else MAPAS_3D
 VISION = os.path.expanduser("~/Documents/ROS/vision")
 VENV_PY = os.path.join(VISION, ".venv", "bin", "python")
+ORDEN_JSON = SHM + "/orden.json"   # última orden de manejo: la graba vision/grabador_lugares.py al mapear
+UBICACION_JSON = SHM + "/ubicacion.json"   # dónde está el robot en un mapa guardado (vision/ubicacion.py)
 VISTA_PEDIDA = SHM + "/vista_pedida.json"     # mapa_web.py dibuja el plano en vivo desde otro ángulo
 PLANO_VISTA_PNG, PLANO_VISTA_JSON = SHM + "/plano_vista.png", SHM + "/plano_vista.json"
 RAM_MIN_VISTAS_GB = 1.2                       # el dibujante de vistas ocupa unos 0.8 GB
@@ -61,6 +63,12 @@ AGENTE_JSON = SHM + "/agente.json"            # estado del agente (lo escribe é
 AGENTE_LATIDO = SHM + "/agente_latido"        # la página que lo supervisa lo toca cada 0.5 s
 SIN_LATIDO_S = 2.0                            # sin latido este tiempo -> el agente no mueve más
 HUMANO_S = 0.5                                # una persona manejó hace menos de esto: está al mando
+# «Tomar el control con Claude» (página Asistente): Claude maneja desde una sesión de Claude Code por
+# SSH con comandos/claude_control.py ("origen": "claude"), solo con el permiso que da el botón, con la
+# página abierta (latido) y a CLAUDE_VEL_TOPE como mucho; cualquier orden de una persona se lo quita.
+CLAUDE_LATIDO = SHM + "/claude_latido"
+CLAUDE_JSON = SHM + "/claude.json"            # lo escribe claude_control.py: sesión, último paso, razón
+CLAUDE_VEL_TOPE = 30
 
 
 def leer_json(ruta, defecto=None):
@@ -108,6 +116,22 @@ def escribir_json(ruta, datos):
     with open(ruta + ".tmp", "w", encoding="utf-8") as f:
         json.dump(datos, f, ensure_ascii=False)
     os.replace(ruta + ".tmp", ruta)
+
+
+def anotar_orden(direccion, vel, origen, ok):
+    """orden.json: qué se mandó a los motores, quién y cuándo (para el dataset del mapeo)."""
+    try:
+        escribir_json(ORDEN_JSON, {"t": time.time(), "dir": str(direccion or "").upper()[:8],
+                                   "vel": int(vel) if isinstance(vel, (int, float)) and math.isfinite(vel) else 0,
+                                   "origen": origen, "ok": bool(ok)})
+    except (OSError, ValueError, OverflowError):
+        pass
+
+
+def estado_ubicacion():
+    u = leer_json(UBICACION_JSON, {}) or {}
+    u["vivo"] = bool(u) and time.time() - u.get("t", 0) < 3
+    return u
 
 
 def ram_libre_gb():
@@ -389,6 +413,38 @@ class ControlAgente:
 control_agente = ControlAgente()
 
 
+class ControlClaude(ControlAgente):
+    """Igual que el permiso del agente, para Claude (botón «Tomar el control con Claude»)."""
+
+    def _tocar_latido(self):
+        os.makedirs(SHM, exist_ok=True)
+        with open(CLAUDE_LATIDO, "w"):
+            pass
+
+    def porque_no(self):
+        porque = super().porque_no()
+        if porque and "EXPLORAR" in porque:
+            return "Claude no tiene el control: pulsa «Tomar el control con Claude» en Asistente."
+        return porque
+
+
+control_claude = ControlClaude()
+
+
+def humano(motivo):
+    """Una persona dio una orden de manejo: el agente y Claude pierden el control."""
+    control_agente.humano(motivo)
+    control_claude.humano(motivo.replace("dejo de explorar", "Claude suelta el control"))
+
+
+def estado_claude():
+    c = leer_json(CLAUDE_JSON, {}) or {}
+    c.update(control_claude.resumen())
+    c["edad_s"] = round(time.time() - c["t"], 1) if isinstance(c.get("t"), (int, float)) else None
+    c["vel_tope"] = CLAUDE_VEL_TOPE
+    return c
+
+
 def estado_agente():
     a = leer_json(AGENTE_JSON, {}) or {}
     a["edad_s"] = round(time.time() - a["t"], 1) if isinstance(a.get("t"), (int, float)) else None
@@ -528,6 +584,10 @@ class Manejador(BaseHTTPRequestHandler):
             self._responder(dict(puente.estado(), agente=control_agente.resumen()))
         elif self.path == "/api/agente":
             self._responder(estado_agente())
+        elif self.path == "/api/claude":
+            self._responder(estado_claude())
+        elif self.path == "/api/ubicacion":
+            self._responder(estado_ubicacion())
         elif self.path == "/api/enlace":
             self._responder(puente.enlace())
         elif self.path.split("?")[0] == "/api/calibracion":
@@ -657,6 +717,7 @@ class Manejador(BaseHTTPRequestHandler):
                 raise ValueError
             # "origen": "agente" = el modo Explorar (navegacion/agente_ros.py); lo demás es una persona
             del_agente = datos.get("origen") == "agente"
+            del_claude = datos.get("origen") == "claude"     # comandos/claude_control.py
             if self.path == "/api/mapas/unir":          # no es una orden de manejo: no frena
                 if datos.get("accion") == "cancelar":
                     self._responder({"ok": union.cancelar()})
@@ -674,7 +735,36 @@ class Manejador(BaseHTTPRequestHandler):
             if not del_agente and self.path in ("/api/manejar", "/api/parar", "/api/mover",
                                                 "/api/accion", "/api/agente"):
                 calibracion.cortar()      # una persona dio una orden: la prueba de ruedas se corta
-            if self.path == "/api/manejar":
+            if self.path == "/api/manejar" and del_claude:
+                porque = control_claude.porque_no()
+                if porque:
+                    self._responder({"ok": False, "claude": porque, "enlace": puente.estado_enlace()})
+                    return
+                control_agente.quitar("Claude tomó el control: dejo de explorar.")
+                vel = datos.get("vel", 25)
+                vel = min(vel, CLAUDE_VEL_TOPE) if isinstance(vel, (int, float)) and math.isfinite(vel) else 0
+                ok = puente.manejar(datos.get("dir"), vel)
+                anotar_orden(datos.get("dir"), vel, "claude", ok)
+            elif self.path == "/api/parar" and del_claude:
+                ok = True if control_claude.humano_manejando() else puente.parar("claude")
+                anotar_orden("STOP", 0, "claude", ok)
+            elif self.path == "/api/claude":
+                accion = datos.get("accion")
+                if accion == "tomar":
+                    if getattr(calibracion, "probando", None):
+                        self._responder({"ok": False, "error": "Hay una prueba de calibración en curso."})
+                        return
+                    control_agente.quitar("Claude tomó el control: dejo de explorar.")
+                    control_claude.permitir()
+                    ok = True
+                elif accion == "soltar":
+                    control_claude.quitar("Soltaste el control de Claude.")
+                    ok = puente.parar("web")
+                else:
+                    raise ValueError
+            elif self.path == "/api/claude/latido":
+                ok = control_claude.latido()
+            elif self.path == "/api/manejar":
                 if del_agente:
                     porque = control_agente.porque_no()
                     if porque:            # sin permiso: rechazada (el agente se apaga al leer esto)
@@ -682,24 +772,26 @@ class Manejador(BaseHTTPRequestHandler):
                                          "enlace": puente.estado_enlace()})
                         return
                 else:
-                    control_agente.humano("Tomaron el control manual: dejo de explorar.")
+                    humano("Tomaron el control manual: dejo de explorar.")
                 vel = datos.get("vel", 35)
                 if del_agente:            # tope aprendido en el simulador (AGENTE_VEL_TOPE en robot.conf)
                     vel = tope_agente(datos.get("dir"), vel)
                 ok = puente.manejar(datos.get("dir"), vel)
+                anotar_orden(datos.get("dir"), vel, "agente" if del_agente else "persona", ok)
             elif self.path == "/api/parar":
                 if del_agente and control_agente.humano_manejando():
                     ok = True             # manda una persona: un STOP atrasado del agente no la frena
                 elif del_agente:
                     ok = puente.parar("agente")
                 else:
-                    control_agente.humano("Me detuvieron con STOP.")
+                    humano("Me detuvieron con STOP.")
                     ok = puente.parar("web")
+                anotar_orden("STOP", 0, "agente" if del_agente else "persona", ok)
             elif self.path == "/api/mover":
-                control_agente.humano("Me movieron por distancia a mano: dejo de explorar.")
+                humano("Me movieron por distancia a mano: dejo de explorar.")
                 ok = puente.mover_cm(datos.get("cm", 0), datos.get("vel", 45))
             elif self.path == "/api/accion":
-                control_agente.humano("Ajuste manual de los motores: dejo de explorar.")
+                humano("Ajuste manual de los motores: dejo de explorar.")
                 ok = puente.accion(datos.get("nombre", ""))
             elif self.path == "/api/agente":
                 # modo Explorar: el agente maneja y el LIDAR hace el mapa 2D (servicio robot-mapeo)
@@ -725,6 +817,25 @@ class Manejador(BaseHTTPRequestHandler):
                 ok = control_agente.latido()    # False: el agente ya no tiene permiso
             elif self.path == "/api/enlace/reiniciar":
                 puente.reiniciar_mediciones()
+                ok = True
+            elif self.path == "/api/mapeo" and datos.get("accion") in ("ubicar", "dejar_ubicar"):
+                # ubicarse en un mapa 3D guardado (solo cámara; servicio robot-mapeo)
+                c = consola()
+                if not c["panel"] or c.get("dueno") != "servicio":
+                    self._responder({"ok": False, "error": "Ubicarse en un mapa lo hace el servicio "
+                                     "robot-mapeo, y no está atendiendo."})
+                    return
+                pedido = {"accion": datos["accion"]}
+                if datos["accion"] == "ubicar":
+                    base = str(datos.get("base", ""))
+                    if not BASE_RE.match(base) or not base.startswith("mapa3d_"):
+                        self._responder({"ok": False, "error": "Solo me puedo ubicar en un mapa 3D."})
+                        return
+                    if not c["mapeo_3d"]:
+                        self._responder({"ok": False, "error": MAPEO_3D_APAGADO})
+                        return
+                    pedido["base"] = base
+                pedir_al_panel(pedido)
                 ok = True
             elif self.path == "/api/mapeo":
                 accion = datos.get("accion")

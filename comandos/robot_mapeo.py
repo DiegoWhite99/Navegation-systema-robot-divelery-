@@ -88,6 +88,22 @@ RAM_MIN_PLANO_GPU_GB = 1.5 # menos RAM libre al empezar un mapeo 2D -> el plano 
 HITOS_AREA = (5, 10, 25, 50, 100, 200, 400)      # m² mapeados que la guía celebra (2D)
 NIVEL = {P.CIAN: "info", P.ACERO: "info", P.LIMA: "ok", P.AMBAR: "aviso", P.ROJO: "error"}
 CLAVES_3D = ("detector", "plano", "rtabmap", "camera")
+# Reconocer dónde está (solo cámara; ver vision/lugares_comun.py):
+#   fase 1  al guardar un 3D, lugares_datos.py saca de la .db los cuadros con su pose para entrenar
+#           (siempre: ~3 s); con GRABAR_DATASET=si en robot.conf, además grabador_lugares.py graba
+#           durante el mapeo cuadros con la pose en vivo y la orden de manejo
+#   fases 0 y 4  pedido «ubicar» {base}: cámara + RTAB-Map en modo localización sobre una COPIA de
+#           la .db (el mapa no se toca) + vision/ubicacion.py (RTAB-Map y la red de lugares,
+#           híbrido) -> ubicacion.json; «dejar_ubicar» lo apaga
+VENV_PY = f"{P.VISION_DIR}/.venv/bin/python"
+GRABADOR_CMD = f"{VENV_PY} {P.VISION_DIR}/grabador_lugares.py --base {{base}}"
+UBICACION_CMD = f"{VENV_PY} {P.VISION_DIR}/ubicacion.py --base {{base}}"
+LUGARES_DATOS = [VENV_PY, os.path.join(P.VISION_DIR, "lugares_datos.py")]
+PATRONES_LUGARES = ["vision/grabador_lugares.py", "vision/ubicacion.py"]
+UBICAR_DIR = os.path.join(os.environ.get("PANEL_SLAM_CACHE") or os.path.expanduser("~/.cache/panel_slam"),
+                          "ubicar")              # la copia de la .db con que trabaja RTAB-Map
+UBICACION_JSON = os.path.join(P.SHM_DIR, "ubicacion.json")
+BASE_3D_RE = re.compile(r"^mapa3d_\d{8}_\d{6}$")
 CLAVES_2D = ("plano", "lidar")
 
 
@@ -131,6 +147,18 @@ def conf_camara():
     return {"x": num("CAMARA_X", 0.0, -1, 1), "y": num("CAMARA_Y", 0.0, -1, 1),
             "z": num("CAMARA_Z", 0.25, 0, 2),
             "cab": round(math.radians(num("CAMARA_CABECEO_GRADOS", 0.0, -45, 45)), 4)}
+
+
+def grabar_dataset():
+    return leer_conf().get("GRABAR_DATASET", "no").lower() in ("si", "sí", "1", "true", "yes")
+
+
+def ubicacion_actual():
+    """Lo esencial de ubicacion.json (si tiene menos de 3 s)."""
+    u = P.leer_json(UBICACION_JSON, {}) or {}
+    if time.time() - float(u.get("t", 0)) > 3:
+        return None
+    return {k: u.get(k) for k in ("estado", "fuente", "pose", "texto", "modo", "acuerdo_m")}
 
 
 def mapeo_3d_permitido():
@@ -240,6 +268,7 @@ class Mapeo:
         self.lidar_fallo = None         # texto si el driver del LIDAR se rindió en esta sesión
         self.agente_desde = None        # time.time() en que empezó a explorar
         self.agente_aviso = None        # último estado del agente que se dijo en voz alta
+        self.ubic = None                # {"base", "db", "inicio"}: ubicándose en un mapa guardado
 
     # ------------------------------------------------------------ procesos
     def vivo(self, clave):
@@ -326,7 +355,7 @@ class Mapeo:
         return cam, lidar
 
     def ocupado(self):
-        return bool(self.sesion or self.guardando)
+        return bool(self.sesion or self.guardando or self.ubic)
 
     def principal(self):
         """El proceso que hace el mapa en la sesión actual."""
@@ -471,6 +500,9 @@ class Mapeo:
         else:
             self.lanzar("rtabmap", P.RTABMAP_CMD.format(viz="false", db=s["db"]),
                         "Lanzando RTAB-Map. Mueve el robot despacio.")
+        if grabar_dataset():
+            self.lanzar("grabador", GRABADOR_CMD.format(base=os.path.basename(s["base"])),
+                        "Grabando cuadros del recorrido para entrenar (GRABAR_DATASET=si)…")
         borrar(*P.PLANO_VIVO)                     # el plano de la sesión anterior no sirve
         if not self.vivo("plano"):
             self.lanzar("plano", P.PLANO_CMD, "Plano en vivo para la web…")
@@ -540,6 +572,7 @@ class Mapeo:
 
     def _guardar_3d(self, s):
         db, con_detector = s["db"], self.vivo("detector")
+        self.parar("grabador", 60)               # primero: al cerrarse junta lo grabado en disco
         self.parar("detector", 5)
         if self.vivo("rtabmap") or os.path.exists(db):
             self._copiar_plano(s["base"])
@@ -567,6 +600,80 @@ class Mapeo:
         sem, chequeos = P.evaluar(info["calidad"])
         self.responder(f"Mapa «{info['nombre']}» guardado. Calidad: {sem}.", True)
         self._resumen_3d(info["nombre"], sem, chequeos)
+        self._datos_lugares(os.path.basename(s["base"]), sem)
+
+    def _datos_lugares(self, base, sem):
+        """Fase 1: los cuadros del mapa con su pose, para entrenar (no toca la .db)."""
+        cmd = LUGARES_DATOS + [base] + ([f"--semaforo={sem.lower()}"] if sem in ("VERDE", "AMARILLO", "ROJO") else [])
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=300, cwd=P.VISION_DIR,
+                               env=dict(os.environ, OMP_NUM_THREADS="2", OPENBLAS_NUM_THREADS="2"))
+            linea = [x for x in (r.stdout or "").splitlines() if x.startswith(base)]
+            log("Datos para reconocer lugares: " + (linea[-1] if linea else (r.stderr or "sin salida")[-200:]))
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log(f"⚠ No pude sacar los datos para reconocer lugares: {e}")
+
+    # ------------------------------------------------------------ ubicarse en un mapa guardado
+    def ubicar(self, base):
+        base = str(base or "")
+        with self.lock:
+            if self.ocupado():
+                return False, "Ya hay un mapeo o una ubicación en curso: termínalo primero."
+            if not BASE_3D_RE.match(base):
+                return False, "Ese mapa no existe (solo mapas 3D)."
+            db = os.path.join(P.MAPS_3D_DIR, base + ".db")
+            if not os.path.exists(db):
+                return False, "No encuentro la base de datos de ese mapa."
+            if not self.conectados()[0]:
+                return False, "La cámara Orbbec no está conectada (USB 3, puerto azul)."
+            os.makedirs(UBICAR_DIR, exist_ok=True)
+            for viejo in glob.glob(os.path.join(UBICAR_DIR, "*.db")):
+                borrar(viejo)                    # copias de antes (nunca son los mapas)
+            copia = os.path.join(UBICAR_DIR, base + ".db")
+            shutil.copy2(db, copia)              # RTAB-Map escribe en la .db: se trabaja en una copia
+            self.ubic = {"base": base, "db": copia, "inicio": time.time(),
+                         "nombre": P.leer_info(db).get("nombre", base)}
+        borrar(UBICACION_JSON)
+        threading.Thread(target=self._arrancar_ubicar, args=(self.ubic,), daemon=True).start()
+        return True, f"Buscando dónde estoy en «{self.ubic['nombre']}» (encendiendo la cámara)…"
+
+    def _arrancar_ubicar(self, u):
+        self.apagar_cosmos()
+        if not self.encender_camara() or not self.esperar_camara():
+            self.responder("La cámara no respondió: no me pude ubicar.", False)
+            with self.lock:
+                if self.ubic is u:
+                    self.ubic = None
+            return
+        if self.ubic is not u or self.saliendo:
+            return
+        P.kill_patterns(["lib/rtabmap_slam/", "lib/rtabmap_odom/", "lib/rtabmap_sync/"] + PATRONES_LUGARES)
+        self.lanzar("rtabmap", P.RTABMAP_CMD.format(viz="false", db=u["db"]) + " localization:=true",
+                    f"RTAB-Map en modo localización sobre «{u['nombre']}».")
+        borrar(*P.PLANO_VIVO)
+        if not self.vivo("plano"):
+            self.lanzar("plano", P.PLANO_CMD, "Plano en vivo para la web…")
+        self.lanzar("ubicacion", UBICACION_CMD.format(base=u["base"]), "Juntando RTAB-Map y la red de lugares…")
+        self.mostrar_guia("Buscando dónde estoy: gira despacio en el sitio para que la cámara vea el lugar.",
+                          P.CIAN)
+
+    def dejar_ubicar(self, texto="Dejé de ubicarme."):
+        with self.lock:
+            u = self.ubic
+            if not u:
+                return False, "No me estoy ubicando."
+        def apagar():
+            for clave in ("ubicacion", "plano", "rtabmap", "camera"):
+                self.parar(clave, 8)
+            P.kill_patterns(["lib/rtabmap_slam/", "lib/rtabmap_odom/", "lib/rtabmap_sync/",
+                             "mapa_web.py", "astra_camera_node"] + PATRONES_LUGARES)
+            borrar(u["db"])
+            with self.lock:
+                if self.ubic is u:
+                    self.ubic = None
+            self.mostrar_guia(texto, P.ACERO, hablar=False)
+        threading.Thread(target=apagar, daemon=True).start()
+        return True, texto
 
     def _resumen_3d(self, nombre, sem, chequeos):
         malos = [k for k, ok in chequeos.items() if not ok]
@@ -860,6 +967,13 @@ class Mapeo:
                 self.responder(*self.terminar()[::-1])
             elif accion == "lugar":
                 self.responder(*self.lugar(pedido.get("nombre"))[::-1])
+            elif accion == "ubicar":
+                if not mapeo_3d_permitido():
+                    self.responder(MAPEO_3D_APAGADO, False)
+                else:
+                    self.responder(*self.ubicar(pedido.get("base"))[::-1])
+            elif accion == "dejar_ubicar":
+                self.responder(*self.dejar_ubicar()[::-1])
             elif accion == "agente":
                 if pedido.get("orden") == "explorar":
                     self.responder(*self.explorar(pedido.get("nombre"))[::-1])
@@ -874,6 +988,13 @@ class Mapeo:
     def revisar(self):
         """Si el proceso del mapa se cae a mitad del mapeo, se guarda lo que alcanzó."""
         self.revisar_agente()
+        u = self.ubic
+        if u and time.time() - u["inicio"] > 20:
+            for clave, nombre in (("rtabmap", "RTAB-Map"), ("camera", "La cámara"), ("ubicacion", "El nodo de ubicación")):
+                p = self.procs.get(clave)
+                if p is not None and p.poll() is not None and clave not in self.esperados:
+                    self.dejar_ubicar(f"{nombre} se cerró: dejé de ubicarme.")
+                    break
         s = self.sesion
         if not s or self.guardando:
             return
@@ -921,6 +1042,8 @@ class Mapeo:
             "camara": self.vivo("camera") and self.camara_lista, "detector": self.vivo("detector"),
             "camara_conectada": cam, "lidar_conectado": lidar,
             "explorando": self.vivo("agente"),
+            "ubicando": self.ubic["base"] if self.ubic else None,
+            "ubicacion": ubicacion_actual() if self.ubic else None,
             "explorando_desde": self.agente_desde if self.vivo("agente") else None,
             "guia": {k: g.get(k) for k in ("texto", "nivel", "t")} if g.get("texto") else None,
             "respuesta": self.respuesta,
@@ -949,6 +1072,9 @@ class Mapeo:
     def salir(self):
         """Al detener el servicio: si estaba mapeando, guarda antes de cerrar."""
         self.apagar_agente("Me piden cerrar: el agente deja de manejar.")
+        if self.ubic:
+            self.parar("ubicacion", 5)
+            borrar(self.ubic["db"])
         if self.sesion and not self.guardando:
             self.terminar("Me piden cerrar: guardo el mapa antes.")
         limite = time.monotonic() + 100
@@ -965,6 +1091,8 @@ def main():
     if P.kill_patterns([AGENTE_PATRON]):       # de un servicio anterior que murió sin cerrarlo
         log("⚠ Había un agente huérfano: lo cerré.")
         parar_motores()
+    if P.kill_patterns(PATRONES_LUGARES):
+        log("⚠ Había un grabador o un nodo de ubicación huérfano: lo cerré.")
     if LIDAR_SIMULADO:
         log(f"⚠ PRUEBA: LIDAR simulado (dominio ROS {os.environ.get('ROS_DOMAIN_ID')}).")
     fin = threading.Event()

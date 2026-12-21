@@ -124,6 +124,19 @@ Meta: un robot que entregue solo en **un piso de la universidad**, con el hardwa
 
 Extra después de F6: órdenes a Cosmos («ve a Marca 1», antes fase 5). Sin compras no hay botón de emergencia físico, medidor de batería, segundo LIDAR ni micrófono: los cubren el E-STOP de la consola con el watchdog, tiempos de uso medidos, la cámara de profundidad y la consola.
 
+## Reconocer dónde está (solo cámara, 21-dic-2026)
+Objetivo: con un mapa 3D bien escaneado, que el robot reconozca dónde está; que los mapas y el simulador generen datos para entrenar, y que lo aprendido pase de la simulación al campo real (sistema híbrido). Hoy sin LIDAR: todo con la cámara. El entrenamiento grande va en la **Jetson Thor** (implementación nueva); en la Orin solo se ejecuta el modelo (ONNX, sin TensorFlow).
+
+| Fase | Qué hace | Archivos | Estado |
+|---|---|---|---|
+| **0 · Ubicarse con RTAB-Map** | Botón **«Ubicarme aquí»** en Mapas (mapas 3D): cámara + RTAB-Map en modo localización sobre una **copia** de la .db (el mapa no se toca); la franja de arriba dice ubicado / dudoso / buscando / perdido | `robot_mapeo.py` (pedido `ubicar`/`dejar_ubicar`), `vision/ubicacion.py`, `GET /api/ubicacion` | 🟡 Hecho y probado sin el robot. Falta probar con la cámara |
+| **1 · Datos reales** | Al guardar cada mapa 3D se sacan de la .db sus cuadros con la pose optimizada (`datasets/lugares/<mapa>/real/`, apto = semáforo verde o amarillo). Con `GRABAR_DATASET=si` en robot.conf, además se graban durante el mapeo cuadros con la pose en vivo y la **orden de manejo** (`orden.json` de robot_web: quién manejaba y cómo) | `vision/lugares_datos.py`, `vision/grabador_lugares.py` | 🟡 Hecho: 56 cuadros del mapa unido del 11-dic en 3 s |
+| **2 · Datos simulados** | Vistas de cámara generadas desde la nube del mapa (pinhole como la Astra, 160×120): rejilla limpia para el índice y vistas al azar con randomización (ruido, huecos, personas, luz) para entrenar. Comparada con los cuadros reales en la misma pose: error mediano de 15 cm y la misma cobertura (52 % contra 55 %) | `vision/vista_camara.py`, `vision/lugares_sim.py` | 🟡 Hecho: 5935 vistas del mapa unido en ~4 min |
+| **3 · Red de lugares** | Huella de cada vista + índice por mapa (sim + real). Hoy la huella sin entrenar (`geom-v1`): de simulación a real acierta el 29 % (a < 1 m y < 45°) y con sim + real el 38 % (un pasillo largo se parece mucho a sí mismo). La red entrenada en la Thor (`lugares.onnx`) se usa sola si existe; hay que medir que supere esos números | `vision/lugares_red.py`, `navegacion/entrenar_lugares_tf.py` (Thor, TensorFlow) | 🟡 Línea base hecha; entrenamiento pendiente (Thor) |
+| **4 · Híbrido** | `UBICACION_MODO=hibrido` (por defecto): RTAB-Map cuando reconoce; si lleva 8 s sin reconocer y la red da el mismo lugar 3 veces seguidas, la red da la pose (dudoso) y se la pasa a RTAB-Map como pista (`/rtabmap/initialpose`). También `rtabmap` o `red` solos. Mide cuánto coinciden (`acuerdo_m`) | `vision/ubicacion.py` | 🟡 Hecho y probado sin el robot |
+
+Pruebas: `cd vision && .venv/bin/python probar_lugares.py` (14 pruebas, ~2 min, en carpeta temporal y dominio ROS 77). Para un mapa nuevo: `lugares_datos.py <base>` → `lugares_sim.py <base> rejilla` → `lugares_red.py indexar <base>` (y `evaluar` para medir). Ajustes en robot.conf: `GRABAR_DATASET`, `UBICACION_MODO`, `UBICACION_PERDIDO_S` (8), `UBICACION_VALE_S` (20), `UBICACION_CONF_RED` (0.05). Para que funcione hay que reiniciar `robot-web` (sudo) y `robot-mapeo`.
+
 ## Base construida (lo que ya está)
 | Pieza | Estado |
 |---|---|

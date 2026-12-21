@@ -109,10 +109,12 @@
       <div class="botones">
         <button class="btn chico" id="bMedirSel" title="Mide el área y califica el mapa con el semáforo">${ic('regla')}<span>${i.medicion ? 'Volver a medir' : 'Medir y calificar'}</span></button>
         <button class="btn chico" id="bSimularSel" title="Prueba este mapa con el robot en el simulador 3D (no mueve el robot real)">${ic('robot')}Simular</button>
+        ${m.tipo === '3d' ? `<button class="btn chico" id="bUbicarSel" title="El robot busca dónde está dentro de este mapa, solo con la cámara (RTAB-Map + red de lugares). No mueve el robot.">${ic('mapa')}<span>${RD.consola && RD.consola.ubicando === m.base ? 'Dejar de ubicarme' : 'Ubicarme aquí'}</span></button>` : ''}
         <button class="btn chico" id="bBorrarSel">${ic('basura')}Mover a la papelera</button></div>`;
     $('bBorrarSel').addEventListener('click', () => borrar(m.base));
     $('bMedirSel').addEventListener('click', () => medir(m.base));
     $('bSimularSel').addEventListener('click', () => { location.hash = '#simulador/' + m.base; });
+    if ($('bUbicarSel')) $('bUbicarSel').addEventListener('click', () => ubicar(m.base));
   }
   // calificación de medir_mapa.py: semáforo grande con la nota, lo que lo frena, qué mejorar (con su
   // consejo, lo más grave primero) y lo que está bien en fichas chicas
@@ -176,6 +178,16 @@
           <small>${r.conectado ? `${r.enlaces} enlaces${r.visto_m2 != null ? ` · ve ${fmt(r.visto_m2, 1)} m²` : ''}${r.solo_el_m2 ? ` · aporta ${fmt(r.solo_el_m2, 1)} m² propios` : ''}${r.comparte_pct ? ` · comparte ${r.comparte_pct} %` : ''}`
             : 'quedó fuera: ' + esc(r.motivo || 'sin vistas en común con el resto')}</small></div></div>`).join('')}</div></details>`;
   }
+  // ¿dónde estoy? el servicio robot-mapeo enciende la cámara y RTAB-Map en modo localización
+  async function ubicar(base) {
+    const dejar = RD.consola && RD.consola.ubicando === base;
+    const r = await pedir('/api/mapeo', dejar ? { accion: 'dejar_ubicar' } : { accion: 'ubicar', base });
+    if (!r.ok) avisar(r.error || 'No se pudo.', 'mal');
+    else avisar(dejar ? 'Dejo de ubicarme…' : 'Buscando dónde estoy: mira la franja de arriba.', 'ok');
+    const b = $('bUbicarSel');
+    if (b && r.ok) b.querySelector('span').textContent = dejar ? 'Ubicarme aquí' : 'Dejar de ubicarme';
+  }
+
   async function medir(base) {
     const b = $('bMedirSel');
     if (b) { b.disabled = true; b.querySelector('span').textContent = 'Midiendo…'; }

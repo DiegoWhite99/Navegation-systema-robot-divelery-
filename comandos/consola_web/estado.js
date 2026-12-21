@@ -74,6 +74,21 @@ RD.on('camPedida', () => { Estado.tPedida = Date.now(); pintarEstado(); });
       const dato = c.tipo === '2d' ? (c.area_m2 != null ? ` · ${c.area_m2} m²` : '') : (c.nodos != null ? ` · ${c.nodos} nodos` : '');
       ind('indMapeo', 'ok', `activo ${que}${dato}`.replace('  ', ' '), 'late grabando', `Mapeando «${c.zona || ''}».`);
       if (c.tipo !== '2d' && !c.nodos) cargas.push('Esperando los primeros datos del mapa… mueve el robot despacio');
+    } else if (c.ubicando) {
+      // ubicándose en un mapa guardado (vision/ubicacion.py): RTAB-Map y la red de lugares
+      const u = c.ubicacion, nivel = { ubicado: 'ok', dudoso: 'aviso', buscando: 'aviso', perdido: 'mal' };
+      const fuente = { rtabmap: 'RTAB-Map', red: 'red', odometria: 'odometría' };
+      if (!u) {
+        const s = seg('mapeo', 'ubicando');
+        ind('indMapeo', 'aviso', `ubicándome · ${s} s`, 'late', 'Encendiendo la cámara y RTAB-Map en modo localización.');
+        cargas.unshift(`Preparando la ubicación… ${s} s`);
+      } else {
+        delete Estado.desde.mapeo;
+        const p = u.pose ? ` · x ${u.pose.x.toFixed(1)} y ${u.pose.y.toFixed(1)}` : '';
+        ind('indMapeo', nivel[u.estado] || '', `${u.estado}${u.fuente ? ' (' + (fuente[u.fuente] || u.fuente) + ')' : ''}${p}`,
+            u.estado === 'ubicado' ? '' : 'late', u.texto || '');
+        if (u.estado !== 'ubicado') cargas.push(u.texto || 'Buscando dónde estoy…');
+      }
     } else {
       delete Estado.desde.mapeo;
       ind('indMapeo', '', 'apagado', '', 'No se está mapeando. Empieza desde el Cockpit → Mapeo.');
