@@ -288,6 +288,82 @@
     cam.tx = robot.x; cam.ty = robot.y;
     pintarLugares(); pintarHud();
   }
+  // ---------------------------------------------------------------- copia del robot real
+  // Ruedas (pulsos) + rumbo de la IMU, sumados desde donde la persona lo ubicó: solo lee, nunca mueve el robot.
+  // Si el robot se está ubicando con la cámara en este mismo mapa, manda esa pose (corrige el error acumulado).
+  // medido el 2026-12-23: la rueda izquierda da 188 pulsos/m; la derecha pierde pulsos (Hall dañado) y no se usa con IMU
+  const PULSOS_M = 188, ENTRE_RUEDAS = 0.4;
+  let real = null, ubicando = false;                 // real = {x, y, th, ant, t, viva, fuente}
+  function ponerReal(si) {
+    if (si && !mundo) return;
+    repro = null; reproSig = null; cola = []; cancelarPlan();
+    real = si ? {x: robot.x, y: robot.y, th: robot.th, ant: null, t: 0, viva: false, fuente: 'ruedas'} : null;
+    ubicando = false; robot.v = robot.w = 0;
+    if (!si && RD.simReal && (Manejo.manejando || Manejo.teclas.size || CosmosVolante.mio())) Manejo.parar('estop');
+    RD.simReal = si; if (si) CosmosVolante.cargar();
+    if (si) { choques = 0; entregas = 0; recorrido = 0; rastro = [[robot.x, robot.y]]; rastroSucio = true; }
+    pintarReal();
+  }
+  // mando del robot REAL dentro del visor: la persona (W A S D o el pad) o Cosmos (mismo permiso que en su página)
+  window.mapaSimulador = () => selBase;
+  function pintarMando(c) {
+    $('simMando').hidden = !real;
+    if (!real) return;
+    const cl = c ? !!c.permitido : CosmosVolante.tiene(), m = RD.motores, listo = !!(m && m.conectada);
+    $$('#simQuien [data-q]').forEach(b => b.classList.toggle('on', (b.dataset.q === 'cosmos') === cl));
+    $('simMando').classList.toggle('con-cosmos', cl);
+    $('simPad').hidden = $('simPerfil').hidden = cl;
+    $$('#simPad [data-k]').forEach(b => { if (b.dataset.k !== 'stop') b.disabled = !listo || ('qe'.includes(b.dataset.k) && !(m.enlace && m.enlace.gira_en_sitio)); });
+    if (c) mandoTxt = c.permitido ? Mision.resumen(c) || 'Cosmos tiene el control del robot REAL · Espacio o STOP se lo quita' : '';
+    $('simMandoTxt').textContent = !listo ? 'Robot sin conexión.' : cl ? mandoTxt : 'Mueves el robot REAL · W A S D · Q E giran · Espacio frena';
+  }
+  let mandoTxt = '';
+  function pintarReal() {
+    pintarMando();
+    $('bSimReal').classList.toggle('on', !!real); $('bSimUbicar').hidden = !real; $('bSimUbicar').classList.toggle('on', ubicando);
+    $('simRealTxt').hidden = !real;
+    if (real) $('simRealTxt').textContent = ubicando ? 'Arrastra en el mapa: empieza donde está el robot y suelta hacia donde mira.'
+      : real.fuente === 'camara' ? 'Ubicado con la cámara en este mapa.'
+        : 'Se calcula con las ruedas y la IMU: se va desviando con la distancia. Usa «Ubicar robot» para corregirlo.';
+    $('simSello').textContent = real ? 'EN VIVO · los mandos mueven el robot REAL' : 'SIMULACIÓN · no mueve el robot real';
+  }
+  function leerReal(m) {
+    if (!real) return;
+    const t = m && m.conectada && m.telemetria;
+    real.viva = !!(t && t.odoIzq != null);
+    if (!real.viva) { real.ant = null; return; }     // sin datos: al volver no se inventa el tramo perdido
+    const a = real.ant, imu = t.imuOk !== false && t.yawAct != null;
+    real.ant = {i: t.odoIzq, d: t.odoDer, yaw: imu ? +t.yawAct : null, meta: t.distMode ? t.distObj : null};
+    if (!a) return;
+    let di = t.odoIzq - a.i, dd = t.odoDer - a.d;
+    // el firmware pone los pulsos en cero al empezar un MOVE, con RESET o al reiniciar
+    if ((real.ant.meta != null && real.ant.meta !== a.meta) || (Math.abs(t.odoIzq) + Math.abs(t.odoDer) < 4 && Math.abs(di) + Math.abs(dd) > 8)) { di = t.odoIzq; dd = t.odoDer; }
+    if (Math.abs(di) > 400 || Math.abs(dd) > 400) return;                    // imposible en una lectura
+    let g = (dd - di) / PULSOS_M / ENTRE_RUEDAS;
+    if (imu && a.yaw != null) g = Math.abs(t.yawAct) < 0.05 && Math.abs(a.yaw) > 2 ? 0 : angNorm((t.yawAct - a.yaw) * Math.PI / 180);   // «cero» de la IMU
+    if (real.fuente === 'camara') return;
+    const s = imu ? di / PULSOS_M + g * ENTRE_RUEDAS / 2 : (di + dd) / 2 / PULSOS_M, med2 = real.th + g / 2;
+    real.x += Math.cos(med2) * s; real.y += Math.sin(med2) * s; real.th = angNorm(real.th + g);
+  }
+  function leerUbicacion(c) {
+    if (!real) return;
+    const u = c && c.ubicacion, p = u && u.estado === 'ubicado' && c.ubicando === selBase && u.pose, antes = real.fuente;
+    real.fuente = p ? 'camara' : 'ruedas';
+    if (p) { real.x = p.x; real.y = p.y; real.th = p.yaw; }
+    if (antes !== real.fuente) pintarReal();
+  }
+  function pasoReal(dt) {
+    const k = 1 - Math.exp(-dt / 0.12), x = robot.x + (real.x - robot.x) * k, y = robot.y + (real.y - robot.y) * k;
+    const d = Math.hypot(x - robot.x, y - robot.y);
+    robot.v += ((dt > 0 ? d / dt : 0) - robot.v) * Math.min(1, dt / 0.25); recorrido += d;
+    robot.x = x; robot.y = y; robot.th = angNorm(robot.th + angNorm(real.th - robot.th) * k);
+    const u = rastro[rastro.length - 1];
+    if (!u || Math.hypot(x - u[0], y - u[1]) > 0.05) { rastro.push([x, y]); if (rastro.length > 4000) rastro.shift(); rastroSucio = true; }
+    estadoTxt = real.viva ? 'Siguiendo al robot real' : 'Sin conexión con el robot';
+  }
+  function ubicarReal(x, y, th) {
+    ponerRobot(x, y, th); Object.assign(real, {x, y, th}); ubicando = false; cam.tx = x; cam.ty = y; pintarReal();
+  }
   function ponerRobot(x, y, th) {
     Object.assign(robot, {x, y, th, v: 0, w: 0});
     cancelarPlan(); rastro = [[x, y]]; rastroSucio = true; recorrido = 0; choques = 0; entregas = 0;
@@ -446,6 +522,7 @@
     return [v, Math.max(-2, Math.min(2, 2.2 * err))];
   }
   function paso(dt) {
+    if (real) { pasoReal(dt); return; }
     if (repro) { pasoRepro(dt); return; }
     const [vt, wt] = seguirPlan();
     const k = 1 - Math.exp(-dt / 0.22);                    // inercia (~0.2 s, como el retardo del agente)
@@ -761,6 +838,7 @@
     avisar('Hay un mapa unido nuevo: el simulador ya usa ese.', 'ok');
   }
   async function cargarMapa(base) {
+    if (real) ponerReal(false);                      // otra escena: hay que ubicarlo de nuevo
     selBase = base || '';
     $('simMapa').value = selBase;
     fijarHash(selBase ? '#simulador/' + selBase : '#simulador');
@@ -807,15 +885,21 @@
   }
   function eventosRaton() {
     let arr = null;
-    cv.addEventListener('pointerdown', e => { arr = {x: e.clientX, y: e.clientY, mov: 0, b: e.button}; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener('pointerdown', e => {
+      if (real && ubicando) { const p = puntoEnPiso(e); if (p) { arr = {ub: p}; cv.setPointerCapture(e.pointerId); } return; }
+      arr = {x: e.clientX, y: e.clientY, mov: 0, b: e.button}; cv.setPointerCapture(e.pointerId); });
     cv.addEventListener('pointermove', e => {
-      if (!arr) return;
+      if (!arr || arr.ub) return;
       const dx = e.clientX - arr.x, dy = e.clientY - arr.y; arr.x = e.clientX; arr.y = e.clientY; arr.mov += Math.abs(dx) + Math.abs(dy);
       if (arr.mov < 4) return;
       if (modoCam === 'seguir') cam.yawRel -= dx * 0.008; else cam.yaw -= dx * 0.008;
       if (modoCam !== 'arriba') cam.pitch = Math.max(0.12, Math.min(1.45, cam.pitch + dy * 0.006));
     });
     cv.addEventListener('pointerup', e => {
+      if (arr && arr.ub && real) {
+        const a = arr.ub, p = puntoEnPiso(e), lejos = p && Math.hypot(p[0] - a[0], p[1] - a[1]) > 0.1;
+        ubicarReal(a[0], a[1], lejos ? Math.atan2(p[1] - a[1], p[0] - a[0]) : robot.th);
+      }
       arr = null;
     });
     cv.addEventListener('wheel', e => { e.preventDefault(); cam.dist = Math.max(0.8, Math.min(40, cam.dist * (e.deltaY > 0 ? 1.12 : 0.89))); }, {passive: false});
@@ -875,7 +959,7 @@
     tEnt = 0;
   }
   function iniciarRepro(ul) {
-    if (!mundo || !selBase || (ent && ent.avance && ent.avance.mapa !== selBase)) return;
+    if (real || !mundo || !selBase || (ent && ent.avance && ent.avance.mapa !== selBase)) return;
     cola = []; cancelarPlan();
     const p = ul.traza[0], n = entregas;
     ponerRobot(p[1], p[2], p[3]);
@@ -904,6 +988,7 @@
     }
   }
   function recorrerRuta(k, enCola) {
+    if (real) ponerReal(false);
     repro = null; reproSig = null;
     const r = rutasApr[k];
     if (!r || !mundo) return;
@@ -950,7 +1035,7 @@
       ? `<p class="sim-nota tenue">${esc(av.texto || 'El entrenamiento no terminó.')}</p>` : '';
     if (fallo && av.t !== avisadoFallo) { avisadoFallo = av.t; avisar(av.texto || 'El entrenamiento no terminó.', 'mal'); }
     if (!res) {
-      $('entResultado').innerHTML = fallo + `<p class="sim-nota">${corriendo ? 'Cuando termine, aquí aparecen las rutas aprendidas y los ajustes.' : 'Este mapa todavía no tiene entrenamiento. «Normal» tarda unos 8 minutos; el robot real no se mueve.'}</p>`;
+      $('entResultado').innerHTML = fallo + `<p class="sim-nota">${corriendo ? 'Cuando termine, aquí aparecen las rutas aprendidas y los ajustes.' : 'Este mapa todavía no tiene entrenamiento. «Normal» tarda unos 4 minutos; el robot real no se mueve.'}</p>`;
       return;
     }
     const a = res.actual || {}, b = res.aprendido || {}, pct = x => Math.round((x || 0) * 100) + ' %';
@@ -977,7 +1062,7 @@
       ${ap ? `<div class="ent-aplicado"><b>Aplicado el ${esc(ap.aplicado)}</b><small>${Object.keys(ap.despues || {}).length} ajustes en robot.conf · ${ap.rutas} rutas. El tope de velocidad lo usa robot-web desde su próximo reinicio.</small>
           <div class="botones"><button class="btn chico" id="bEntDeshacer">${ic('refrescar')}Deshacer</button></div></div>`
         : `<dl class="pares ent-cambios">${cambios.map(([k, v0, v1]) => `<dt>${esc(NOMBRES_CONF[k] || k)}</dt><dd>${v0 != null && valorConf(k, v0) !== valorConf(k, v1) ? `<s>${valorConf(k, v0)}</s> → ` : ''}${valorConf(k, v1)}</dd>`).join('')}</dl>
-          <p class="sim-nota">La ESP32 recibe solo el tope de velocidad, a través del puente; el PWM del firmware sigue limitado a 0.6 V y el STOP y el watchdog no cambian.</p>
+          <p class="sim-nota">La ESP32 recibe solo el tope de velocidad, a través del puente; el PWM del firmware sigue limitado a 1.00 V y el STOP y el watchdog no cambian.</p>
           ${res.listo_para_aplicar ? `<label class="ent-check"><input type="checkbox" id="chkAire"> La primera prueba real va con las <b>ruedas en el aire</b></label>
           <div class="botones"><button class="btn chico primario" id="bEntAplicar" disabled>${ic('check')}Aplicar al robot</button></div>`
           : '<p class="sim-nota tenue">Todavía no se puede aplicar: chocó o llegó a menos del 90 %. Entrena otra vez (mejor en «Completo»).</p>'}`}`;
@@ -1123,14 +1208,23 @@
     $('entRegVentana').addEventListener('click', e => { if (e.target === $('entRegVentana')) abrirRegistro(false); });
     addEventListener('keydown', e => { if (regAbierto && e.key === 'Escape') abrirRegistro(false); });
     $('bEntCancelar').addEventListener('click', async () => { await pedir('/sistema/entrenamiento', {accion: 'cancelar'}); tEnt = 0; });
-    $('bSimReiniciar').addEventListener('click', () => { if (mundo) construirMundo(mundo); });
+    $('bSimReiniciar').addEventListener('click', () => { if (real) ponerReal(false); if (mundo) construirMundo(mundo); });
+    $('bSimReal').addEventListener('click', () => ponerReal(!real));
+    $('bSimUbicar').addEventListener('click', () => { ubicando = !ubicando; if (ubicando) ponerCam('arriba'); pintarReal(); });
+    atarPad('simPad');
+    $('bSimStop').addEventListener('click', () => { Manejo.parar('estop'); avisar('STOP: robot detenido.', 'mal'); });
+    $$('#simPerfil [data-vel]').forEach(b => b.addEventListener('click', () => Manejo.ponerVel(+b.dataset.vel)));
+    Manejo.ponerVel(Manejo.vel);
+    $$('#simQuien [data-q]').forEach(b => b.addEventListener('click', () => { if ((b.dataset.q === 'cosmos') !== CosmosVolante.tiene()) CosmosVolante.alternar(); }));
+    RD.on('mision', pintarMando); RD.on('motores', () => { if (real) pintarMando(); });
+    RD.on('motores', leerReal); RD.on('consola', leerUbicacion);
     $('bSimLidar').addEventListener('click', () => { verLidar = !verLidar; $('bSimLidar').classList.toggle('on', verLidar); });
     $$('#simCam [data-cam]').forEach(b => b.addEventListener('click', () => ponerCam(b.dataset.cam)));
     listo = true;
     return true;
   }
 
-  window.SimPrueba = {n: () => ({ms: msCuadro, paredes: paredes.length, tris: mallas.robot ? mallas.robot.n / 3 : 0, gl: !!gl}), irA: (x, y) => irA(x, y, 'prueba'), ruta: k => recorrerRuta(k), todas: () => recorrerTodas(), ent: () => ent, repro: () => repro && {archivo: repro.archivo, tr: repro.tr, fin: repro.fin}, estado: () => ({robot: {...robot}, plan: !!plan, entregas, choques, mundo: mundo && {w: mundo.w, h: mundo.h, navegable: mundo.navegable}}), azar: entregaAzar, cam: ponerCam};
+  window.SimPrueba = {n: () => ({ms: msCuadro, paredes: paredes.length, tris: mallas.robot ? mallas.robot.n / 3 : 0, gl: !!gl}), irA: (x, y) => irA(x, y, 'prueba'), ruta: k => recorrerRuta(k), todas: () => recorrerTodas(), ent: () => ent, repro: () => repro && {archivo: repro.archivo, tr: repro.tr, fin: repro.fin}, real: () => real && {...real}, estado: () => ({robot: {...robot}, plan: !!plan, entregas, choques, mundo: mundo && {w: mundo.w, h: mundo.h, navegable: mundo.navegable}}), azar: entregaAzar, cam: ponerCam};
   registrar('simulador', {
     async entrar(arg) {
       if (!preparar()) return;
@@ -1143,6 +1237,6 @@
       if (!mundo || base !== selBase || (mundo.demo && base)) await cargarMapa(base);
       else fijarHash(selBase ? '#simulador/' + selBase : '#simulador');
     },
-    salir() { vivo = false; cancelAnimationFrame(raf); cola = []; abrirRegistro(false); },
+    salir() { if (Manejo.manejando || Manejo.teclas.size) Manejo.parar('foco'); vivo = false; cancelAnimationFrame(raf); cola = []; abrirRegistro(false); },
   });
 })();

@@ -34,6 +34,9 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, AQUI)
 import asistente  # noqa: E402
 import consola_sistema  # noqa: E402
+import consola_wifi  # noqa: E402
+import cosmos_piloto  # noqa: E402
+import rutas_mapa  # noqa: E402
 import entrenamiento  # noqa: E402
 
 WEB = os.path.join(AQUI, "panel_url_web")
@@ -58,12 +61,15 @@ MIRANDO_CAMARA = os.path.join(SHM, "mirando_camara")             # mientras algu
 COLA_MAX = 24 * 1024
 # Calidad adaptable: si la red no alcanza (pocos fps y cuadros esperando), se baja la calidad y luego
 # el tamaño para mantener los fps; con la red holgada se sube. (ancho, calidad JPEG); 0 = como viene.
-# Primero se baja la compresión, después el tamaño: se prefiere imagen nítida a ~15 fps antes que borrosa a 25.
 NIVELES_VIDEO = [(0, 0), (640, 70), (480, 70), (480, 55), (360, 55), (240, 50)]
 # Lo que dice la esquina del video en cada nivel (palabras, no píxeles: «240px» confundía; solo ASCII).
 CALIDAD_VIDEO = ["calidad maxima", "calidad alta", "calidad alta", "calidad media - red lenta",
                  "calidad media - red lenta", "calidad baja - red muy lenta"]
-FPS_META = 12            # con menos y cuadros esperando, se baja un nivel (nítido antes que fluido)
+FPS_META = 21            # con menos y cuadros esperando, se baja un nivel (el usuario pidió ~25 fps, 2026-12-23)
+NIVEL_PISO = 3           # 480 px: más chico solo si ni así llega a FPS_MINIMO (la imagen se veía mal)
+FPS_MINIMO = 10
+CUADROS_EN_CAMINO = 3    # con 1 solo, los fps quedan en 1/retraso de la red (90 ms -> 11 fps)
+VIDEO_FPS = os.path.join(SHM, "video_fps")          # último «fps nivel» enviado (diagnóstico)
 LIDAR = os.path.join(SHM, "lidar.json")              # puntos del LIDAR en vivo (vision/mapa_web.py)
 MAX_CUERPO_API = 65536       # la API de los motores acepta hasta esto
 OPERADOR_S = 20              # una sesión con pedidos en estos segundos cuenta como operador conectado
@@ -210,7 +216,7 @@ def pocos_cuadros_en_cola(conexion):
     """Video (MJPEG): búfer de envío chico. Por una WiFi lenta el sistema juntaba segundos de cuadros
     viejos; con poco búfer la escritura espera y el siguiente cuadro que sale es el más nuevo."""
     try:
-        conexion.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 96 * 1024)
+        conexion.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 192 * 1024)
     except OSError:
         pass
 
@@ -415,8 +421,25 @@ class Manejador(BaseHTTPRequestHandler):
             return self._json(datos)
         if que == "salud":
             return self._json(consola_sistema.salud())
+        if que == "plano.png":                       # plano limpio en vivo (vision/plano_limpio.py)
+            try:
+                with open(os.path.join(SHM, "plano_limpio.png"), "rb") as f:
+                    return self._enviar(200, f.read(), "image/png", {"Cache-Control": "no-store"})
+            except OSError:
+                return self._enviar(404, b"No hay plano.", "text/plain; charset=utf-8")
         if que == "wifi":
             return self._json(consola_sistema.redes_wifi())
+        if que == "wifi/buscar":
+            return self._json(consola_wifi.buscar())
+        if que == "cosmos/chat":
+            return self._json(cosmos_piloto.estado())
+        if que.startswith("recorrer/"):               # lugares y rutas de un mapa
+            try:
+                return self._json(dict(rutas_mapa.leer(que[9:]), ok=True))
+            except rutas_mapa.Error as e:
+                return self._json({"ok": False, "error": str(e)})
+        if que == "wifi/estado":
+            return self._json(dict(consola_wifi.estado(), ok=True))
         if que == "entrenamiento/registro":
             return self._json(entrenamiento.registro())
         if que == "entrenamiento/guardados":
@@ -491,15 +514,21 @@ class Manejador(BaseHTTPRequestHandler):
                 ahora = time.monotonic()
                 if ahora - t_eval >= 1.0:              # cada segundo: ¿la red alcanza?
                     fps = n_eval / (ahora - t_eval)
-                    if fps < FPS_META and espero and nivel < len(NIVELES_VIDEO) - 1:
+                    if (fps < (FPS_META if nivel < NIVEL_PISO else FPS_MINIMO) and espero
+                            and nivel < len(NIVELES_VIDEO) - 1):
                         nivel, holgado = nivel + 1, 0
-                    elif fps >= FPS_META and not espero:
+                    elif fps >= FPS_META - 3 and (not espero or nivel > NIVEL_PISO):
                         holgado += 1
                         if holgado >= 2 and nivel > 0:
                             nivel, holgado = nivel - 1, 0
                     else:
                         holgado = 0
                     t_eval, n_eval, espero = ahora, 0, False
+                    try:
+                        with open(VIDEO_FPS, "w") as f:
+                            f.write(f"{self.client_address[0]} {fps:.0f} {nivel}\n")
+                    except OSError:
+                        pass
                 cola = self._en_cola()
                 if mt and mt != ultimo and cola >= cola_max:
                     espero = True                      # hay cuadro nuevo pero la red no lo deja salir
@@ -512,7 +541,7 @@ class Manejador(BaseHTTPRequestHandler):
                     if jpg:
                         jpg = adaptar_cuadro(jpg, NIVELES_VIDEO[nivel], fps, CALIDAD_VIDEO[nivel]) or jpg
                         n_eval += 1
-                        cola_max = max(COLA_MAX, len(jpg))
+                        cola_max = max(COLA_MAX, min(CUADROS_EN_CAMINO * len(jpg), 160 * 1024))
                         ultimo, quieto = mt, time.monotonic()
                         self.wfile.write(b"--cuadro\r\nContent-Type: image/jpeg\r\nContent-Length: " +
                                          str(len(jpg)).encode() + b"\r\n\r\n" + jpg + b"\r\n")
@@ -564,6 +593,34 @@ class Manejador(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "ajustes": consola_sistema.guardar_ajustes(datos)})
             except ValueError as e:
                 return self._json({"ok": False, "error": str(e)})
+        if que == "cosmos/enviar":
+            error = cosmos_piloto.enviar(datos.get("texto"), datos.get("mapa"))
+            return self._json({"ok": False, "error": error} if error else {"ok": True})
+        if que == "cosmos/cortar":
+            return self._json({"ok": True, "corto": cosmos_piloto.cortar()})
+        if que == "mision":                           # botones «Ir» y «Empezar» de Mapas
+            ok, texto = cosmos_piloto.lanzar(str(datos.get("base", "")), datos.get("destino"), datos.get("veces", 1),
+                                             datos.get("ida_vuelta") is True, datos.get("pose"))
+            if ok:
+                log(f"Misión: {texto} (desde {self.client_address[0]}).")
+            return self._json({"ok": ok, "texto" if ok else "error": texto})
+        if que == "recorrer":
+            base, nombre = str(datos.get("base", "")), datos.get("nombre")
+            try:
+                texto = {"lugar": lambda: rutas_mapa.poner_lugar(base, nombre, datos.get("x"), datos.get("y")),
+                         "quitar_lugar": lambda: rutas_mapa.quitar_lugar(base, nombre),
+                         "ruta": lambda: rutas_mapa.poner_ruta(base, nombre, datos.get("paradas")),
+                         "quitar_ruta": lambda: rutas_mapa.quitar_ruta(base, nombre)}[datos.get("accion")]()
+            except rutas_mapa.Error as e:
+                return self._json({"ok": False, "error": str(e)})
+            except (KeyError, TypeError, ValueError):
+                return self._json({"ok": False, "error": "Datos inválidos."}, 400)
+            return self._json(dict(rutas_mapa.leer(base), ok=True, texto=texto))
+        if que == "wifi/conectar":
+            error = consola_wifi.conectar(datos.get("ssid"), datos.get("clave", ""), datos.get("oculta"))
+            if not error:
+                log(f"WiFi: conectar a «{datos.get('ssid')}» (desde {self.client_address[0]}).")
+            return self._json({"ok": False, "error": error} if error else {"ok": True})
         if que == "clave":
             actual, nueva = str(datos.get("actual", "")), str(datos.get("nueva", ""))
             if not clave_correcta(actual):

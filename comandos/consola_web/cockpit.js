@@ -72,18 +72,21 @@ const Mapeo = {
 const Agente = {
   mio: false, tPedido: 0,
   ESTADOS: {AVANZA: 'avanzando', OBSTACULO: 'obstáculo: espera', BUSCA: 'buscando camino', GIRA: 'girando',
-    RETROCEDE: 'retrocede', ATASCADO: 'atascado', SIN_LIDAR: 'sin LIDAR', SIN_ENLACE: 'sin enlace',
+    RETROCEDE: 'retrocede', ATASCADO: 'atascado', SIN_LIDAR: 'esperando el sensor', SIN_IMU: 'sin IMU', SIN_ENLACE: 'sin enlace',
     SIN_MOTORES: 'sin motores', GIRO_INVERTIDO: 'giro al revés', APAGADO: 'apagado'},
   async alternar() {
     const a = RD.agente;
     if ((a && a.vivo) || this.mio) { this.detener(); avisar('Deteniendo la exploración…'); return; }
     if (!await confirmar({titulo: 'Explorar solo',
-      texto: 'El robot avanzará solo con el LIDAR: si ve un obstáculo se detiene y busca otro camino, y va haciendo el mapa 2D. ' +
+      texto: (RD.consola && RD.consola.lidar_conectado
+        ? 'El robot avanzará solo con el LIDAR: si ve un obstáculo se detiene y busca otro camino, y va haciendo el mapa 2D. '
+        : 'El robot avanzará solo con la cámara de profundidad: avanza por donde ve libre, frena ante obstáculos, gira para mirar y va haciendo el mapa 3D. ' +
+          'No detecta escaleras hacia abajo ni vidrios: tápalas y acompáñalo. ') +
         'Cualquier tecla, el E-STOP o cerrar esta página lo detienen.', si: 'Empezar a explorar'})) return;
     this.tPedido = Date.now();
     const r = await pedir('/api/agente', {accion: 'explorar', nombre: $('zona').value});
     this.mio = !!r.ok; this.tPedido = Date.now();
-    avisar(r.ok ? 'Encendiendo el agente (y el LIDAR si hacía falta)…' : (r.error || 'No arrancó.'), r.ok ? 'ok' : 'mal');
+    avisar(r.ok ? 'Encendiendo el explorador y sus sensores…' : (r.error || 'No arrancó.'), r.ok ? 'ok' : 'mal');
   },
   detener() { this.mio = false; enviar('/api/agente', {accion: 'detener'}); },
 };
@@ -98,12 +101,12 @@ RD.on('manejo', () => { Agente.mio = false; });
 (function () {
   // el mapa de calor (distancia a los obstáculos) es la vista principal; se recuerda la última que se escogió
   let modoGuardado = 'calor';
-  try { modoGuardado = localStorage.getItem('rd_vista_mapa') || 'calor'; } catch (e) {}
+  try { modoGuardado = localStorage.getItem('rd_vista_mapa2') || 'plano'; } catch (e) {}
   if (!['plano', 'calor', '25d'].includes(modoGuardado)) modoGuardado = 'calor';
   // Encuadre FIJO en metros: escala (px por metro, en px de CSS) y centro (x, y del mapa). No se
   // recalcula con cada plano nuevo (antes el mapa se encogía de golpe al crecer o al aparecer un
   // punto lejano); solo cambia con la rueda, al arrastrar, con «Ver todo» o siguiendo al robot.
-  const vista = {modo: modoGuardado, escala: null, centro: null, seguir: true};
+  const vista = {modo: modoGuardado, escala: null, centro: null, seguir: false, auto: true};   // auto = siempre todo el mapa a la vista
   let imgPlano = new Image(), meta = null, tPlano = 0, tPedidaVista = 0, tVistaVista = 0, camViva = null, tCamPedida = 0;
   let modoCam = 'color';
 
@@ -200,13 +203,20 @@ RD.on('manejo', () => { Agente.mio = false; });
   }
   function verTodo() {                       // encuadra el mapa entero (una vez, no en cada plano)
     if (!meta || !meta.w) return;
-    const r = $('celdaMapa').getBoundingClientRect(), mw = meta.w * meta.res, mh = meta.h * meta.res;
-    vista.escala = Math.min(r.width / mw, r.height / mh) * 0.92;
-    vista.centro = [meta.origen[0] + mw / 2, meta.origen[1] + mh / 2];
+    const m = meta.limpio || meta, r = $('celdaMapa').getBoundingClientRect(), CAB = 46;      // CAB: la barra de arriba
+    if (r.width < 40 || r.height < 90) return;
+    let x0 = m.origen[0], y0 = m.origen[1], x1 = x0 + m.w * m.res, y1 = y0 + m.h * m.res;
+    const p = poseFresca();
+    if (p) { x0 = Math.min(x0, p.x - .4); x1 = Math.max(x1, p.x + .4); y0 = Math.min(y0, p.y - .4); y1 = Math.max(y1, p.y + .4); }
+    // mientras mapea, la cámara va en un recuadro sobre el mapa: se deja libre su lado o su alto, lo que muestre más grande el mapa
+    const c = $('celdaCam').getBoundingClientRect(), pip = $('vivoGrilla').classList.contains('pip') && c.width > 0 && c.width < r.width * .8;
+    const cabe = (dx, dy) => Math.min((r.width - 20 - dx) / (x1 - x0), (r.height - CAB - 14 - dy) / (y1 - y0));
+    const lado = pip && cabe(c.width + 12, 0) >= cabe(0, c.height + 12), dx = pip && lado ? c.width + 12 : 0, dy = pip && !lado ? c.height + 12 : 0;
+    vista.escala = Math.min(60, Math.max(4, cabe(dx, dy) * (vista.modo === '25d' ? .74 : 1)));      // 60 px/m: al empezar, el mapa chiquito no llena la pantalla
+    vista.centro = [(x0 + x1) / 2 + dx / 2 / vista.escala, (y0 + y1) / 2 + (CAB - 14 - dy) / 2 / vista.escala];
   }
   function encuadre() {
-    // la primera vez: todo el mapa, pero sin alejarse ni acercarse demasiado
-    if (vista.escala == null && meta && meta.w) { verTodo(); vista.escala = Math.min(150, Math.max(25, vista.escala)); }
+    if (vista.auto || vista.escala == null) verTodo();       // crece el mapa o cambia la pantalla: se vuelve a ajustar
     const pose = poseFresca();
     if (vista.centro == null && pose) vista.centro = [pose.x, pose.y];
     if (vista.seguir && pose && vista.centro && vista.escala) {
@@ -222,17 +232,35 @@ RD.on('manejo', () => { Agente.mio = false; });
   function dibujarPlano() {
     const {g, w, h} = cajaDe($('cvMapa'));
     g.clearRect(0, 0, w, h);
-    if (!meta || !imgPlano.complete || !imgPlano.naturalWidth || !encuadre()) return;
+    const m = meta && meta.limpio || meta;
+    if (!m || !imgPlano.complete || !imgPlano.naturalWidth || !encuadre()) return;
     const E = vista.escala, [cx, cy] = vista.centro;
     const aPix = (x, y) => [w / 2 + (x - cx) * E, h / 2 - (y - cy) * E];
-    const [ox, oy] = aPix(meta.origen[0], meta.origen[1] + meta.h * meta.res);
-    g.imageSmoothingEnabled = E * meta.res < 2;
-    g.drawImage(imgPlano, ox, oy, meta.w * meta.res * E, meta.h * meta.res * E);
+    const [ox, oy] = aPix(m.origen[0], m.origen[1] + m.h * m.res);
+    g.imageSmoothingEnabled = !!meta.limpio || E * m.res < 2; g.imageSmoothingQuality = 'high';
+    g.drawImage(imgPlano, ox, oy, m.w * m.res * E, m.h * m.res * E);
     const paso = E;                            // 1 m en pantalla
     if (paso > 14) {
       g.strokeStyle = 'rgba(255,255,255,.06)'; g.lineWidth = 1;
       for (let x = ((ox % paso) + paso) % paso; x < w; x += paso) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); }
       for (let y = ((oy % paso) + paso) % paso; y < h; y += paso) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+    }
+    if (meta.limpio) {                         // recorrido y escala, nítidos a cualquier zoom
+      const cam = meta.camino || [];
+      // por donde ya pasó el robot es piso seguro: se pinta del ancho del robot (la cámara casi no ve el piso brillante)
+      g.save(); g.globalCompositeOperation = 'destination-over'; g.strokeStyle = 'rgba(94,84,140,.75)'; g.lineWidth = Math.max(6, .5 * E); g.lineJoin = g.lineCap = 'round'; g.beginPath();
+      cam.forEach((q, i) => { const [x, y] = aPix(q[0], q[1]), a = cam[i - 1]; if (a && Math.hypot(q[0] - a[0], q[1] - a[1]) < 1.2) g.lineTo(x, y); else g.moveTo(x, y); });
+      g.stroke(); g.restore();
+      g.strokeStyle = 'rgba(45,212,191,.9)'; g.lineWidth = 2; g.lineJoin = g.lineCap = 'round'; g.beginPath();
+      cam.forEach((c, i) => {
+        const [x, y] = aPix(c[0], c[1]), a = cam[i - 1];
+        if (a && Math.hypot(c[0] - a[0], c[1] - a[1]) < 1.2) g.lineTo(x, y); else g.moveTo(x, y);
+      });
+      g.stroke();
+      const largo = [.5, 1, 2, 5, 10, 20].find(v => v * E >= 50) || 50;
+      g.strokeStyle = g.fillStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 2;
+      g.beginPath(); g.moveTo(14, h - 18); g.lineTo(14, h - 14); g.lineTo(14 + largo * E, h - 14); g.lineTo(14 + largo * E, h - 18); g.stroke();
+      g.font = '600 11px "RD Sans",system-ui'; g.textAlign = 'left'; g.fillText(largo + ' m', 14, h - 23);
     }
     ((RD.consola && RD.consola.lugares) || []).forEach((l, i) => {
       const [x, y] = aPix(l.x, l.y);
@@ -255,20 +283,22 @@ RD.on('manejo', () => { Agente.mio = false; });
   }
   function pintarMapa() {
     const c = RD.consola;
+    if (c) $('vivoGrilla').classList.toggle('sin-lidar', c.lidar_conectado === false && !(RD.agente && RD.agente.vivo));
     const vivo = c && (c.mapeando || c.guardando);
+    if (c) { $('vivoGrilla').classList.toggle('pip', !!vivo && $('vivoGrilla').classList.contains('sin-lidar')); document.querySelector('.cockpit').classList.toggle('mapeando', !!vivo); }
     const p = c && c.plano;
     if (p && p.t_mapa && p.t_mapa !== tPlano && vivo) {
-      tPlano = p.t_mapa; meta = p;
+      tPlano = p.t_mapa;
       const nueva = new Image();
-      nueva.onload = () => { imgPlano = nueva; if (vista.modo === 'plano') dibujarPlano(); };
-      nueva.src = '/api/plano.png?t=' + p.t_mapa;
-    } else if (p && meta) Object.assign(meta, p);
+      nueva.onload = () => { imgPlano = nueva; meta = p; if (vista.modo === 'plano') dibujarPlano(); };
+      nueva.src = (p.limpio ? '/sistema/plano.png?t=' : '/api/plano.png?t=') + p.t_mapa;
+    } else if (p && meta && p.t_mapa === meta.t_mapa) Object.assign(meta, p);
     const hay = vivo && meta && meta.w;
     $('vacioMapa').hidden = !!hay;
     $('vacioMapaTxt').textContent = c && c.mapeando ? 'Esperando el primer plano… mueve un poco el robot.'
       : 'Empieza a mapear (o a explorar) para ver el plano en vivo.';
     if (hay) encuadre();
-    $('mapaInfo').textContent = hay ? `${(meta.w * meta.res).toFixed(1)} × ${(meta.h * meta.res).toFixed(1)} m` +
+    $('mapaInfo').textContent = hay ? (m => `${(m.w * m.res).toFixed(1)} × ${(m.h * m.res).toFixed(1)} m`)(meta.limpio || meta) +
       (vista.escala ? ` · 1 m = ${Math.round(vista.escala)} px` : '') : '';
     // calor y 2.5D: los dibuja mapa_web.py en la GPU mientras se piden (cada 1.2 s)
     const especial = vista.modo !== 'plano', ahora = Date.now() / 1000, v = c && c.vista;
@@ -291,19 +321,22 @@ RD.on('manejo', () => { Agente.mio = false; });
   $$('#modoMapa [data-modo]').forEach(x => x.classList.toggle('on', x.dataset.modo === vista.modo));
   $$('#modoMapa [data-modo]').forEach(b => b.addEventListener('click', () => {
     vista.modo = b.dataset.modo; tPedidaVista = 0;
-    try { localStorage.setItem('rd_vista_mapa', vista.modo); } catch (e) {}
+    try { localStorage.setItem('rd_vista_mapa2', vista.modo); } catch (e) {}
     $$('#modoMapa [data-modo]').forEach(x => x.classList.toggle('on', x === b));
     pintarMapa();
   }));
   // zoom con la rueda (alrededor del cursor) y arrastrar para mover; sirve en las tres vistas
   function redibujar() { tPedidaVista = 0; if (vista.modo === 'plano') dibujarPlano(); else pintarMapa(); }
-  function ponerSeguir(si) { vista.seguir = si; $('bSeguir').classList.toggle('on', si); }
+  function ponerSeguir(si) { vista.seguir = si; if (si) ponerAuto(false); $('bSeguir').classList.toggle('on', si); }
+  function ponerAuto(si) { vista.auto = si; $('bCentrar').classList.toggle('on', si); }
+  new ResizeObserver(() => { if (RD.pagina === 'cockpit') redibujar(); }).observe($('celdaMapa'));
   [$('cvMapa'), $('imgVista')].forEach(el => {
     el.addEventListener('wheel', e => {
       e.preventDefault();
       if (!vista.escala || !vista.centro) return;
       const r = el.getBoundingClientRect(), mx = e.clientX - r.left - r.width / 2, my = e.clientY - r.top - r.height / 2;
       const wx = vista.centro[0] + mx / vista.escala, wy = vista.centro[1] - my / vista.escala;
+      ponerAuto(false);
       vista.escala = Math.min(600, Math.max(4, vista.escala * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
       vista.centro = [wx - mx / vista.escala, wy + my / vista.escala];
       redibujar();
@@ -316,14 +349,15 @@ RD.on('manejo', () => { Agente.mio = false; });
     el.addEventListener('pointermove', e => {
       if (!arrastre || !vista.escala) return;
       const dx = e.clientX - arrastre.x, dy = e.clientY - arrastre.y;
-      if (Math.abs(dx) + Math.abs(dy) > 3) ponerSeguir(false);
+      if (Math.abs(dx) + Math.abs(dy) <= 3 && vista.auto) return;
+      ponerAuto(false); ponerSeguir(false);
       vista.centro = [arrastre.c[0] - dx / vista.escala, arrastre.c[1] + dy / vista.escala];
       if (vista.modo === 'plano') dibujarPlano();
     });
     ['pointerup', 'pointercancel'].forEach(t => el.addEventListener(t, () => { if (arrastre) { arrastre = null; redibujar(); } }));
     el.addEventListener('dragstart', e => e.preventDefault());
   });
-  $('bCentrar').addEventListener('click', () => { verTodo(); ponerSeguir(false); redibujar(); });
+  $('bCentrar').addEventListener('click', () => { ponerSeguir(false); ponerAuto(true); redibujar(); });
   $('bSeguir').addEventListener('click', () => {
     ponerSeguir(!vista.seguir);
     const pose = poseFresca();
@@ -401,7 +435,7 @@ RD.on('manejo', () => { Agente.mio = false; });
     const fuente = vivo ? a : lidar;
     const hay = fuente && (fuente.puntos || []).length;
     $('vacioRadar').hidden = !!hay;
-    $('vacioRadarTxt').textContent = vivo ? 'Esperando el LIDAR…'
+    $('vacioRadarTxt').textContent = vivo ? 'Esperando la cámara o el LIDAR…'
       : 'El LIDAR está apagado: se enciende al mapear en 2D (LIDAR 2D) o con «Explorar solo».';
     if (hay && RD.pagina === 'cockpit') dibujarRadar(fuente);
     else if (!hay) { const {g, w, h} = cajaDe($('cvRadar')); g.clearRect(0, 0, w, h); }
@@ -479,6 +513,8 @@ RD.on('manejo', () => { Agente.mio = false; });
   $('bMapear2').addEventListener('click', () => Mapeo.alternar($('zona').value));
   $('bExplorar').addEventListener('click', () => Agente.alternar());
   $('bEstop').addEventListener('click', () => { Manejo.parar('estop'); avisar('E-STOP: robot detenido.', 'mal'); });
+  $('bDestrabar').addEventListener('click', () => { enviar('/api/accion', {nombre: 'UNSTUCK'}); avisar('Micro-pulso para destrabar las ruedas.'); });
+  RD.on('motores', m => { $('bDestrabar').hidden = !(m && m.telemetria && m.telemetria.destrabe); });
   $('bLugar').addEventListener('click', marcar);
   $('nombreLugar').addEventListener('keydown', e => { if (e.key === 'Enter') marcar(); });
   $('bEncenderCam').addEventListener('click', encenderCam);
@@ -491,13 +527,7 @@ RD.on('manejo', () => { Agente.mio = false; });
     grilla.classList.toggle('max', !ya); if (!ya) celda.classList.add('maxima');
     setTimeout(() => { tPedidaVista = 0; pintarMapa(); pintarAgente(); }, 30);
   }));
-  // botones del pad: mantener apretado (mouse o dedo)
-  $$('#pad [data-k]').forEach(el => {
-    const k = el.dataset.k;
-    if (k === 'stop') { el.addEventListener('click', () => Manejo.parar('estop')); return; }
-    el.addEventListener('pointerdown', e => { if (el.disabled) return; el.setPointerCapture(e.pointerId); Manejo.teclas.add(k); Manejo.pintar(); });
-    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => el.addEventListener(t, () => { Manejo.teclas.delete(k); Manejo.pintar(); }));
-  });
+  atarPad('pad');
   $$('#perfil [data-vel]').forEach(b => b.addEventListener('click', () => Manejo.ponerVel(+b.dataset.vel)));
   Manejo.ponerVel(Manejo.vel);
 

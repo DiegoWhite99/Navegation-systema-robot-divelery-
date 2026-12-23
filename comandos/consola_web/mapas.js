@@ -44,11 +44,11 @@
       texto: `«${m && m.nombre !== base ? m.nombre : 'Mapa ' + fechaDeBase(base)}» se mueve a mapas/${base.slice(4, 6)}/papelera (se puede recuperar a mano).`})) return;
     const r = await pedir(`/sistema/mapa/${base}/borrar`, {});
     avisar(r.ok ? r.texto : r.error, r.ok ? 'ok' : 'mal');
-    if (r.ok) { if (sel === base) { sel = null; infoSel = null; pintarDetalle(); mostrar(); fijarHash('#mapas'); } cargar(); }
+    if (r.ok) { if (sel === base) { sel = null; infoSel = null; RD.emitir('mapa', null); pintarDetalle(); mostrar(); fijarHash('#mapas'); } cargar(); }
   }
 
   async function escoger(base) {
-    sel = base; infoSel = null; metaPlano = null; pintarLista(); fijarHash('#mapas/' + base);
+    sel = base; infoSel = null; metaPlano = null; pintarLista(); fijarHash('#mapas/' + base); RD.emitir('mapa', base);
     const m = mapas.find(x => x.base === base);
     $('visorTitulo').textContent = m ? (m.nombre && m.nombre !== base ? m.nombre : 'Mapa ' + fechaDeBase(base)) : base;
     pintarDetalle();
@@ -247,6 +247,9 @@
       g.font = '600 12px "RD Sans",system-ui'; g.lineJoin = 'round'; g.lineWidth = 3.5; g.strokeStyle = 'rgba(20,16,32,.85)';
       g.strokeText(l.nombre, x, y - 13); g.fillStyle = '#fff4c2'; g.fillText(l.nombre, x, y - 13);
     });
+    const O = metaPlano.origen, R = metaPlano.res;     // recorrer.js dibuja encima: lugares, ruta y robot
+    RD.emitir('plano', {g, base: sel, aPx: (x, y) => [ox + (x - O[0]) / R * k, oy + (metaPlano.h - (y - O[1]) / R) * k],
+      aM: (px, py) => [(px - ox) / k * R + O[0], (metaPlano.h - (py - oy) / k) * R + O[1]]});
     $('infoVisor').textContent = `${(metaPlano.w * metaPlano.res).toFixed(1)} × ${(metaPlano.h * metaPlano.res).toFixed(1)} m`;
   }
   async function pedirVista() {
@@ -385,6 +388,7 @@
     guardandoAntes = guardando;
   });
 
+  window.MapaVisor = {redibujar: () => { if (vista.modo === 'plano') mostrar(); }, plano: () => { vista.modo = 'plano'; mostrar(); }, recargar: cargar};
   registrar('mapas', {
     async entrar(arg) {
       await cargar();

@@ -73,6 +73,36 @@ ICP_ODOM_RE = re.compile(r"Odom: ratio=([\d.]+)")
 AGENTE_PY = os.path.join(RAIZ, "navegacion", "agente_ros.py")
 AGENTE_CMD = f"python3 {AGENTE_PY}"
 AGENTE_PATRON = "navegacion/agente_ros.py"
+# Sin LIDAR, Explorar maneja con la cámara de profundidad mientras se hace el mapa 3D
+AGENTE_CAM_CMD = f"python3 {os.path.join(RAIZ, 'navegacion', 'explorar_camara.py')}"
+AGENTE_CAM_PATRON = "navegacion/explorar_camara.py"
+# Misión: recorrer un mapa guardado (navegacion/mision.py)
+MISION_PATRON = "navegacion/mision.py"
+MISION_PLAN = os.path.join(P.SHM_DIR, "mision_plan.json")
+MISION_JSON = os.path.join(P.SHM_DIR, "mision.json")
+MISION_CMD = f"python3 {os.path.join(RAIZ, 'navegacion', 'mision.py')} --plan {MISION_PLAN}"
+# Odometría de las ruedas + IMU para RTAB-Map: no se pierde frente a paredes lisas ni al girar. RTAB-Map la corrige
+# con las imágenes (NeighborLinkRefining y cierres). Sin ESP32 o sin IMU se usa la odometría visual de antes.
+RUEDAS_CMD = f"python3 {os.path.join(RAIZ, 'navegacion', 'odometria_ruedas.py')}"
+RUEDAS_PATRON = "navegacion/odometria_ruedas.py"
+RTABMAP_RUEDAS_CMD = (P.RTABMAP_CMD.replace("visual_odometry:=true", "visual_odometry:=false odom_frame_id:=odom"
+                                            " odom_tf_linear_variance:=0.002 odom_tf_angular_variance:=0.005")
+                      + " args:='--RGBD/NeighborLinkRefining true --Reg/Force3DoF true --RGBD/ProximityBySpace true"
+                        " --RGBD/LinearUpdate 0.05 --RGBD/AngularUpdate 0.05 --Vis/MinInliers 15"
+                        " --RGBD/OptimizeMaxError 3.0{extra}'")
+
+
+def ruedas_listas():
+    """¿La ESP32 responde y tiene IMU? (para usar sus ruedas como odometría)"""
+    if (leer_conf().get("ODOMETRIA_RUEDAS", "si")).lower() in ("no", "0", "off"):
+        return False
+    try:
+        with urllib.request.urlopen(P.MOTORES_URL + "/api/motores", timeout=2) as r:
+            m = json.loads(r.read() or b"{}")
+        t = m.get("telemetria") or {}
+        return bool(m.get("conectada") and t.get("imuOk") and "odoIzq" in t)
+    except (OSError, ValueError):
+        return False
 AGENTE_JSON = os.path.join(P.SHM_DIR, "agente.json")
 LIDAR_FALLO_RE = re.compile(r"Failed to check the lidar|Device Failed|ydlidar_ros2_driver_node-\d+\]: "
                             r"process has (finished|died)")
@@ -87,7 +117,7 @@ RAM_MIN_PLANO_GPU_GB = 1.5 # menos RAM libre al empezar un mapeo 2D -> el plano 
                            # (VISTA_SIN_GPU=1: ~0.35 GB menos, pero ~1 s de CPU por dibujo)
 HITOS_AREA = (5, 10, 25, 50, 100, 200, 400)      # m² mapeados que la guía celebra (2D)
 NIVEL = {P.CIAN: "info", P.ACERO: "info", P.LIMA: "ok", P.AMBAR: "aviso", P.ROJO: "error"}
-CLAVES_3D = ("detector", "plano", "rtabmap", "camera")
+CLAVES_3D = ("detector", "plano", "rtabmap", "ruedas", "camera")
 # Reconocer dónde está (solo cámara; ver vision/lugares_comun.py):
 #   fase 1  al guardar un 3D, lugares_datos.py saca de la .db los cuadros con su pose para entrenar
 #           (siempre: ~3 s); con GRABAR_DATASET=si en robot.conf, además grabador_lugares.py graba
@@ -498,8 +528,7 @@ class Mapeo:
             self.lanzar("rtabmap", RTABMAP_FUSION_CMD.format(db=s["db"]),
                         "Lanzando RTAB-Map con la cámara y el LIDAR. Mueve el robot despacio.")
         else:
-            self.lanzar("rtabmap", P.RTABMAP_CMD.format(viz="false", db=s["db"]),
-                        "Lanzando RTAB-Map. Mueve el robot despacio.")
+            self.lanzar_rtabmap(s, "Lanzando RTAB-Map. Mueve el robot despacio.")
         if grabar_dataset():
             self.lanzar("grabador", GRABADOR_CMD.format(base=os.path.basename(s["base"])),
                         "Grabando cuadros del recorrido para entrenar (GRABAR_DATASET=si)…")
@@ -510,6 +539,19 @@ class Mapeo:
         if self.vivo("detector"):
             subprocess.Popen(["bash", "-c", f"{P.SOURCE_CMD} && {P.RESET_OBJETOS_CMD}"],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def lanzar_rtabmap(self, s, texto, ubicar=False):
+        """RTAB-Map con la odometría de las ruedas si la ESP32 está; si no, con la visual."""
+        s["ruedas"] = ruedas_listas()
+        fin = " localization:=true" if ubicar else ""
+        if s["ruedas"]:
+            P.kill_patterns([RUEDAS_PATRON])
+            self.lanzar("ruedas", RUEDAS_CMD, "Ubicación con las ruedas y la IMU, corregida con la cámara.")
+            time.sleep(1.5)                           # que la TF ya esté
+            extra = " --RGBD/StartAtOrigin false" if ubicar else ""
+            self.lanzar("rtabmap", RTABMAP_RUEDAS_CMD.format(viz="false", db=s["db"], extra=extra) + fin, texto)
+        else:
+            self.lanzar("rtabmap", P.RTABMAP_CMD.format(viz="false", db=s["db"]) + fin, texto)
 
     def _empezar_2d(self, nombre, puerto, intro=None):
         os.makedirs(MAPS_2D_DIR, exist_ok=True)
@@ -578,6 +620,7 @@ class Mapeo:
             self._copiar_plano(s["base"])
         self.parar("plano", 3)
         self.parar("rtabmap", 45)
+        self.parar("ruedas", 3)
         self.parar("camera", 6)
         if s.get("fusion"):
             self.parar("lidar", 8)
@@ -648,8 +691,7 @@ class Mapeo:
         if self.ubic is not u or self.saliendo:
             return
         P.kill_patterns(["lib/rtabmap_slam/", "lib/rtabmap_odom/", "lib/rtabmap_sync/"] + PATRONES_LUGARES)
-        self.lanzar("rtabmap", P.RTABMAP_CMD.format(viz="false", db=u["db"]) + " localization:=true",
-                    f"RTAB-Map en modo localización sobre «{u['nombre']}».")
+        self.lanzar_rtabmap(u, f"RTAB-Map en modo localización sobre «{u['nombre']}».", ubicar=True)
         borrar(*P.PLANO_VIVO)
         if not self.vivo("plano"):
             self.lanzar("plano", P.PLANO_CMD, "Plano en vivo para la web…")
@@ -663,7 +705,7 @@ class Mapeo:
             if not u:
                 return False, "No me estoy ubicando."
         def apagar():
-            for clave in ("ubicacion", "plano", "rtabmap", "camera"):
+            for clave in ("agente", "ubicacion", "plano", "rtabmap", "ruedas", "camera"):
                 self.parar(clave, 8)
             P.kill_patterns(["lib/rtabmap_slam/", "lib/rtabmap_odom/", "lib/rtabmap_sync/",
                              "mapa_web.py", "astra_camera_node"] + PATRONES_LUGARES)
@@ -755,7 +797,8 @@ class Mapeo:
 
     # ------------------------------------------------------------ explorar (agente)
     def explorar(self, nombre):
-        """El agente maneja solo y el LIDAR hace el mapa 2D (si no había mapeo, lo empieza)."""
+        """El agente maneja solo mientras se hace el mapa (si no había mapeo, lo empieza): con el LIDAR en 2D,
+        o con la cámara de profundidad en 3D si no hay LIDAR."""
         with self.lock:
             if self.guardando:
                 return False, "Espera: estoy guardando el mapa."
@@ -763,32 +806,81 @@ class Mapeo:
                 if (P.leer_json(AGENTE_JSON, {}) or {}).get("estado") != "APAGADO":
                     return True, "Ya estoy explorando."
                 self.parar("agente", 3)              # el anterior se está cerrando: se espera
-            if self.sesion and self.sesion["tipo"] != "2d":
-                return False, "Explorar usa el LIDAR: termina primero el mapeo 3D."
+            camara = self.sesion["tipo"] == "3d" if self.sesion else not self.conectados()[1]
             intro = ("Voy a explorar solo. Si algo se me cruza, me detengo y busco por dónde "
                      "seguir.")
             nueva = not self.sesion
             if nueva:
-                ok, texto = self.empezar("2d", nombre, intro)
+                ok, texto = self.empezar("3d" if camara else "2d", nombre, intro)
                 if not ok:
                     return False, texto
-            P.kill_patterns([AGENTE_PATRON])        # nunca dos agentes (uno huérfano, por ejemplo)
+            P.kill_patterns([AGENTE_PATRON, AGENTE_CAM_PATRON])        # nunca dos agentes (uno huérfano, por ejemplo)
             borrar(AGENTE_JSON)
             self.agente_desde = time.time()
             self.agente_aviso = None
             self.guia["explorado"] = False
-            self.lanzar("agente", AGENTE_CMD, "Explorar: el agente maneja con el LIDAR.")
+            self.lanzar("agente", AGENTE_CAM_CMD if camara else AGENTE_CMD,
+                        f"Explorar: el agente maneja con {'la cámara de profundidad' if camara else 'el LIDAR'}.")
         if not nueva:
             self.mostrar_guia(intro, P.CIAN)
-        return True, "Explorando: el robot avanza solo y hace el mapa 2D."
+        return True, f"Explorando: el robot avanza solo y hace el mapa {'3D con la cámara' if camara else '2D'}."
+
+    # ------------------------------------------------------------ misión (recorrer un mapa guardado)
+    def mision(self, plan):
+        base = str(plan.get("base") or "")
+        with self.lock:
+            if self.sesion or self.guardando:
+                return False, "Termina y guarda primero el mapa que estás haciendo."
+            if self.vivo("agente"):
+                self.parar("agente", 3)
+            otro = self.ubic and self.ubic["base"] != base
+        if otro:
+            self.dejar_ubicar("Cambio de mapa.")
+            fin = time.monotonic() + 20
+            while self.ubic and time.monotonic() < fin:
+                time.sleep(0.3)
+        nueva = not self.ubic
+        if nueva:
+            ok, texto = self.ubicar(base)
+            if not ok:
+                return False, texto
+        u = self.ubic
+        P.kill_patterns([AGENTE_PATRON, AGENTE_CAM_PATRON, MISION_PATRON])
+        borrar(AGENTE_JSON, MISION_JSON)
+        P.escribir_json(MISION_PLAN, plan)
+        self.agente_desde, self.agente_aviso, self.mision_voz = time.time(), None, 0
+        self.lanzar("agente", MISION_CMD, f"Misión «{plan.get('nombre')}» en «{u['nombre'] if u else base}».")
+        if plan.get("pose"):
+            threading.Thread(target=self._marcar_pose, args=(plan["pose"],), daemon=True).start()
+        return True, f"Misión «{plan.get('nombre')}»: me ubico en el mapa y salgo."
+
+    def _marcar_pose(self, pose):
+        """«Estoy aquí»: la persona marcó en el mapa dónde está el robot."""
+        fin = time.monotonic() + 40
+        while time.monotonic() < fin and not (self.vivo("rtabmap") and os.path.exists(UBICACION_JSON)):
+            time.sleep(0.5)
+        x, y, a = float(pose["x"]), float(pose["y"]), math.radians(float(pose.get("yaw", 0))) / 2
+        msg = json.dumps({"header": {"frame_id": "map"}, "pose": {"pose": {
+            "position": {"x": x, "y": y}, "orientation": {"z": math.sin(a), "w": math.cos(a)}},
+            "covariance": [0.1] + [0.0] * 6 + [0.1] + [0.0] * 27 + [0.1]}})
+        for _ in range(2):
+            P.run_shell("ros2 topic pub --once /rtabmap/initialpose geometry_msgs/msg/PoseWithCovarianceStamped "
+                        f"'{msg}' > /dev/null").wait()
+
+    def _voz_mision(self):
+        m = P.leer_json(MISION_JSON, {}) or {}
+        v = m.get("voz") or {}
+        if v.get("n", 0) > getattr(self, "mision_voz", 0):
+            self.mision_voz = v["n"]
+            self.mostrar_guia(v["texto"], P.CIAN if m.get("activa") else P.LIMA if m.get("bien") else P.AMBAR)
 
     def detener_agente(self):
         if not self.vivo("agente"):
             return False, "El robot no estaba explorando."
         parar_motores()
         threading.Thread(target=self.parar, args=("agente", 3), daemon=True).start()
-        self.mostrar_guia("Dejo de explorar. El mapa sigue abierto: maneja tú o termina y guarda.",
-                          P.ACERO)
+        self.mostrar_guia("Misión detenida: el robot queda quieto." if self.ubic else
+                          "Dejo de explorar. El mapa sigue abierto: maneja tú o termina y guarda.", P.ACERO)
         return True, "Exploración detenida: el robot quedó quieto y el mapa sigue."
 
     def apagar_agente(self, texto):
@@ -813,6 +905,8 @@ class Mapeo:
         log(f"El agente se apagó (código {p.returncode}): {texto or 'sin motivo'}")
         if final.get("fin") == "completo" and texto:     # terminó de explorar: es un logro, no una falla
             self.mostrar_guia(texto, P.LIMA)
+            if not self.sesion:                           # era una misión: no hay mapa que guardar
+                return
             self.guia["explorado"] = True                 # la guía ya no pide recorrer más, sino guardar
             self.guia.setdefault("avisos", {})["guardar"] = time.monotonic()
             return
@@ -866,6 +960,8 @@ class Mapeo:
     def _guia_3d(self, g, ahora):
         """Mismas reglas que el panel: un aviso de «me perdí» tiene que salir al instante."""
         # icp_odometry (Cámara + LIDAR) informa cada ~3 s; la odometría visual, con cada cuadro
+        if self.sesion and self.sesion.get("ruedas") and self.vivo("ruedas"):
+            g["q"], g["q_t"] = 100, ahora          # con las ruedas no hay odometría visual que se pierda
         q = g["q"] if ahora - g["q_t"] < (6 if self.sesion and self.sesion.get("fusion") else 3) else None
         if q is None:
             if ahora - g["inicio"] > 25:
@@ -924,7 +1020,7 @@ class Mapeo:
     AVISOS_AGENTE = {
         "OBSTACULO": ("Hay algo adelante: me detengo.", "AMBAR", 20),
         "ATASCADO": ("Estoy atascado: no encuentro por dónde seguir. Ayúdame o detenme.", "ROJO", 30),
-        "SIN_LIDAR": ("No recibo el LIDAR: me quedo quieto.", "ROJO", 30),
+        "SIN_LIDAR": ("No recibo la imagen del sensor: me quedo quieto.", "ROJO", 30),
         "SIN_MOTORES": ("No me comunico con los motores: me quedo quieto.", "ROJO", 30),
         "SIN_ENLACE": ("El enlace con los motores está caído: me quedo quieto.", "ROJO", 30),
     }
@@ -933,7 +1029,7 @@ class Mapeo:
         estado = (P.leer_json(AGENTE_JSON, {}) or {}).get("estado")
         if estado == self.agente_aviso:
             return
-        if estado == "SIN_LIDAR" and time.time() - (self.agente_desde or 0) < 20:
+        if estado == "SIN_LIDAR" and time.time() - (self.agente_desde or 0) < 45:
             return                                   # el LIDAR todavía está arrancando
         self.agente_aviso = estado
         if estado in self.AVISOS_AGENTE:
@@ -975,7 +1071,10 @@ class Mapeo:
             elif accion == "dejar_ubicar":
                 self.responder(*self.dejar_ubicar()[::-1])
             elif accion == "agente":
-                if pedido.get("orden") == "explorar":
+                if pedido.get("orden") == "mision":
+                    threading.Thread(target=lambda p=pedido: self.responder(*self.mision(p.get("plan") or {})[::-1]),
+                                     daemon=True).start()
+                elif pedido.get("orden") == "explorar":
                     self.responder(*self.explorar(pedido.get("nombre"))[::-1])
                 else:
                     self.responder(*self.detener_agente()[::-1])
@@ -987,6 +1086,8 @@ class Mapeo:
 
     def revisar(self):
         """Si el proceso del mapa se cae a mitad del mapeo, se guarda lo que alcanzó."""
+        if self.vivo("agente") and self.ubic:
+            self._voz_mision()
         self.revisar_agente()
         u = self.ubic
         if u and time.time() - u["inicio"] > 20:
@@ -1088,7 +1189,7 @@ class Mapeo:
 
 def main():
     mapeo = Mapeo()
-    if P.kill_patterns([AGENTE_PATRON]):       # de un servicio anterior que murió sin cerrarlo
+    if P.kill_patterns([AGENTE_PATRON, AGENTE_CAM_PATRON, MISION_PATRON, RUEDAS_PATRON]):       # de un servicio anterior que murió sin cerrarlo
         log("⚠ Había un agente huérfano: lo cerré.")
         parar_motores()
     if P.kill_patterns(PATRONES_LUGARES):

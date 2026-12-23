@@ -18,7 +18,11 @@
 #                      robot-web la lee al arrancar: tras cambiarla, cargar el firmware y reiniciar robot-web.
 #   OTA_CLAVE          carga por WiFi (no la de la red: en una WiFi compartida la saben otros).
 # Cambiar la red o las claves exige volver a cargar el firmware. red_config.h queda solo para el usuario.
-DIR="$(dirname "$(readlink -f "$0")")/robot_motores"
+# Desde el 2026-12-23 por cable se carga robot_freno (código del usuario + orin_cable.ino).
+# robot_motores queda solo para "wifi" (OTA).
+RED_DIR="$(dirname "$(readlink -f "$0")")/robot_motores"
+if [ "$1" = wifi ]; then DIR="$RED_DIR"
+else DIR="$(dirname "$RED_DIR")/robot_freno"; fi
 FQBN="esp32:esp32:esp32s3:CDCOnBoot=cdc"   # USB nativo como Serial; el puerto UART queda como Serial0
 command -v arduino-cli >/dev/null || { echo "Falta arduino-cli: corre primero instalar_arduino.sh"; exit 1; }
 CONF=/home/robotic/.config/robot_delivery/robot.conf
@@ -57,8 +61,8 @@ c_cadena() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; printf '"%s"' "$s"; }
     echo "#define RED_OTA_CLAVE $(c_cadena "$OTA_CLAVE")"
     echo "#define RED_CLAVE_ORDENES \"$ESP_CLAVE_ORDENES\""
     if [ -n "$ORIN_IP" ]; then echo "#define RED_ORIN_IP \"$ORIN_IP\""; fi
-  } > "$DIR/red_config.h.tmp"
-) && mv "$DIR/red_config.h.tmp" "$DIR/red_config.h" && chmod 600 "$DIR/red_config.h" \
+  } > "$RED_DIR/red_config.h.tmp"
+) && mv "$RED_DIR/red_config.h.tmp" "$RED_DIR/red_config.h" && chmod 600 "$RED_DIR/red_config.h" \
   || { echo "✗ No pude escribir $DIR/red_config.h"; exit 1; }
 SALIDA="$(mktemp -d)"
 trap 'rm -rf "$SALIDA"' EXIT

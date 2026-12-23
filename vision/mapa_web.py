@@ -36,12 +36,14 @@ from sensor_msgs.msg import LaserScan, PointCloud2
 from sensor_msgs_py import point_cloud2
 from tf2_ros import Buffer, TransformListener
 
+import plano_limpio
 import vista_mapa as vm
 
 # PANEL_SLAM_DIR / PANEL_SLAM_CACHE: solo para pruebas (simulador, mediciones) sin pisar lo del robot.
 DIR = os.environ.get("PANEL_SLAM_DIR", "/dev/shm/panel_slam")
 PNG = os.path.join(DIR, "plano.png")
 META = os.path.join(DIR, "plano.json")
+LIMPIO = os.path.join(DIR, "plano_limpio.png")   # el que muestra la consola (piso y paredes)
 MARCOS_ROBOT = ("camera_link", "base_footprint")   # 3D (RTAB-Map) o 2D (LIDAR)
 PASO_CAMINO = 0.05    # m: en 2D se agrega un punto al recorrido cada 5 cm
 RES = 0.02            # m por píxel de la imagen (2 cm: se ven los detalles de la nube)
@@ -218,6 +220,11 @@ class MapaWeb(Node):
                          # recorrido (máx. 400 puntos) para el visor de mapas guardados
                          "camino": [[round(c, 3) for c in p] for p in
                                     self.camino[::max(1, len(self.camino) // 400)]]}
+            if self.grid is not None:
+                png, limpio = plano_limpio.dibujar(self.grid, self.camino)
+                if png:
+                    escribir(LIMPIO, png)
+                    self.meta["limpio"] = limpio
 
     def _area_libre(self):
         """m² de piso visto libre en el mapa de ocupación (lo que lleva mapeado)."""

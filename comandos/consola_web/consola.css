@@ -678,3 +678,55 @@ html[data-tema="oscuro"] .insignia.d3{background:#0c2a3d;color:#7dd3fc}
 .sim-entreno .t-cab{gap:6px}
 .sim-entreno .t-cab h3{flex:1;min-width:0}
 @container (max-width:340px){#bEntRegistro span{display:none} #bEntRegistro{padding-inline:8px}}
+
+/* Cockpit sin LIDAR: cámara y mapa lado a lado, el mapa más grande */
+.vivo-grilla.sin-lidar #celdaRadar{display:none}
+.vivo-grilla.sin-lidar:not(.max){grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);grid-template-rows:minmax(0,1fr)}
+.vivo-grilla.sin-lidar:not(.max) .celda.ancha{grid-column:auto}
+@media (max-width:900px){.vivo-grilla.sin-lidar:not(.max){grid-template-columns:minmax(0,1fr);grid-template-rows:240px minmax(360px,1fr)}}
+@media (max-width:900px) and (min-width:701px){.vivo:has(.sin-lidar){height:88vh;min-height:680px}}
+
+/* Ajustes: redes WiFi */
+.wifi-lista{max-height:260px;overflow:auto;margin:10px 0;gap:4px}
+.wifi-lista button{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;padding:9px 12px;border-radius:10px;border:1px solid var(--linea2);background:var(--tarjeta);text-align:left;cursor:pointer}
+.wifi-lista button:hover,.wifi-lista button.on{border-color:var(--acento)}
+.wifi-lista b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wifi-lista small{color:var(--suave);white-space:nowrap}
+
+/* Simulador siguiendo al robot real: quién lo maneja */
+.sim-mando{position:absolute;right:12px;bottom:12px;z-index:4;width:196px;display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:14px;background:#0b0a10d9;color:#ece9f6}
+.sim-mando[hidden],.sim-mando [hidden]{display:none!important}
+.sim-mando .segmento{display:flex;width:100%} .sim-mando .segmento button{flex:1;justify-content:center;padding:0 4px}
+.sim-mando .pad{width:150px;margin:0 auto}
+.sim-mando small{font-size:11px;line-height:1.35;color:#cfcbe0;text-align:center;overflow-wrap:anywhere;max-height:60px;overflow:auto}
+.sim-mando .estop{margin:0;height:42px}
+.visor-area:has(.sim-mando:not([hidden])) .sim-estado{max-width:calc(100% - 232px)}
+@media (max-width:700px){.visor-area:has(.sim-mando:not([hidden])) .sim-radar{display:none}}
+.sim-mando.con-cosmos{width:min(330px,calc(100% - 24px))}
+.cl-chat{display:flex;flex-direction:column;gap:8px;margin-top:10px} .cl-chat[hidden]{display:none}
+.sim-mando .cl-chat{margin:0;color:var(--texto)}
+.cl-msgs{display:flex;flex-direction:column;gap:6px;height:210px;overflow-y:auto;font-size:13px}
+.cl-msgs .as-msg{padding:7px 10px} .as-msg.accion{align-self:flex-start;padding:2px 4px!important;font-size:12px;color:var(--suave)}
+.sim-mando .as-msg.accion{color:#cfcbe0}
+.cl-form{display:flex;gap:6px} .cl-form .campo{flex:1;min-width:0}
+
+/* recorrer un mapa (recorrer.js) */
+#recorrer{gap:10px} #recCuerpo{display:flex;flex-direction:column;gap:10px} #recCuerpo .lista{max-height:220px;overflow-y:auto}
+.rec-fila{display:flex;gap:12px;align-items:center;justify-content:space-between;font-size:13px} .rec-fila label{display:flex;gap:6px;align-items:center}
+.rec-fila input[type=number]{width:68px} .rec-fila #recNombre{flex:1;min-width:0} .rec-ruta{font-size:13px;margin:0;color:var(--texto)} #recModo:empty{display:none}
+#lugForma{display:flex;flex-direction:column;gap:12px}
+.as-chat .cl-chat{flex:1;min-height:0} .as-chat .cl-msgs{flex:1;height:auto;min-height:320px;max-height:60vh;font-size:14px}
+.sim-mando .as-rapidas{display:none}
+
+/* Mientras mapea: el mapa ocupa todo y siempre cabe en la pantalla; la cámara queda en un recuadro */
+.vivo-grilla.pip{position:relative}
+.vivo-grilla.pip:not(.max){grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr)!important}
+.vivo-grilla.pip:not(.max) #celdaCam{position:absolute;right:12px;bottom:12px;width:clamp(120px,26%,280px);aspect-ratio:4/3;z-index:5;box-shadow:0 6px 24px #0008;border-color:#fff3}
+.vivo-grilla.pip:not(.max) #celdaCam .celda-cab{top:6px;left:6px;right:6px}
+.vivo-grilla.pip:not(.max) #celdaCam .celda-cab>span,.vivo-grilla.pip:not(.max) #modoCam{display:none}
+.vivo-grilla.pip:not(.max) #celdaCam .vacio{padding:6px;font-size:11px;gap:4px} .vivo-grilla.pip:not(.max) #celdaCam .vacio .ic.grande{display:none}
+@media (min-width:901px){.cockpit.mapeando{height:calc(100vh - 142px)!important;min-height:360px!important}
+  .cockpit.mapeando>*{max-height:100%;min-height:0}}
+@media (max-width:900px){.cockpit.mapeando{grid-template-areas:"vivo" "controles" "info"!important}
+  .cockpit.mapeando .vivo{height:auto!important;min-height:0!important} .cockpit.mapeando .vivo-grilla{flex:none;height:46vh;min-height:260px}
+  .cockpit.mapeando .controles .estop{height:56px} .cockpit.mapeando .controles .mosaico{min-height:0;padding:10px}}

@@ -208,7 +208,9 @@ const Manejo = {
     if (w) return 'FWD';
     return null;
   },
-  pintar() { $$('#pad [data-k]').forEach(b => b.classList.toggle('on', this.teclas.has(b.dataset.k))); },
+  pintar() { $$('.pad [data-k]').forEach(b => b.classList.toggle('on', this.teclas.has(b.dataset.k))); },
+  // solo se maneja en el Cockpit y en el Simulador mientras sigue al robot real
+  aqui() { return RD.pagina === 'cockpit' || (RD.pagina === 'simulador' && !!RD.simReal); },
   parar(motivo) {
     this.teclas.clear(); this.pintar();
     const estaba = this.manejando; this.manejando = false;
@@ -217,7 +219,7 @@ const Manejo = {
   },
   ponerVel(v) {
     this.vel = v; try { localStorage.setItem('rd_vel', v); } catch (e) {}
-    $$('#perfil [data-vel]').forEach(b => b.classList.toggle('on', +b.dataset.vel === v));
+    $$('#perfil [data-vel], #simPerfil [data-vel]').forEach(b => b.classList.toggle('on', +b.dataset.vel === v));
     RD.emitir('vel', v);
   },
 };
@@ -226,13 +228,22 @@ setInterval(() => {
   if (dir) { Manejo.manejando = true; enviar('/api/manejar', {dir, vel: Manejo.vel}); RD.emitir('manejo', dir); }
   else if (Manejo.manejando) Manejo.parar('soltó');
 }, 100);
+// botones de un pad: mantener apretado (mouse o dedo)
+function atarPad(id) {
+  $$(`#${id} [data-k]`).forEach(el => {
+    const k = el.dataset.k;
+    if (k === 'stop') { el.addEventListener('click', () => Manejo.parar('estop')); return; }
+    el.addEventListener('pointerdown', e => { if (el.disabled) return; el.setPointerCapture(e.pointerId); Manejo.teclas.add(k); Manejo.pintar(); });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => el.addEventListener(t, () => { Manejo.teclas.delete(k); Manejo.pintar(); }));
+  });
+}
 const TECLAS = {w: 'w', a: 'a', s: 's', d: 'd', q: 'q', e: 'e', arrowup: 'w', arrowleft: 'a', arrowdown: 's', arrowright: 'd'};
 const escribiendo = el => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 addEventListener('keydown', e => {
   if (escribiendo(e.target) || e.ctrlKey || e.metaKey || e.altKey || !$('velo').hidden) return;
   const k = (e.key || '').toLowerCase();
   if (k === ' ') { Manejo.parar('estop'); e.preventDefault(); return; }
-  if (RD.pagina !== 'cockpit') return;
+  if (!Manejo.aqui()) return;
   if (TECLAS[k]) { Manejo.teclas.add(TECLAS[k]); Manejo.pintar(); e.preventDefault(); }
   else if (k === '1' || k === '2' || k === '3' || k === '4') Manejo.ponerVel({1: 20, 2: 35, 3: 50, 4: 80}[k]);
 });

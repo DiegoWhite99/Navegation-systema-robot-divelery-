@@ -30,7 +30,8 @@ import urllib.request
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 RAIZ = os.path.dirname(AQUI)
-ENTRENAR_PY = os.path.join(RAIZ, "navegacion", "entrenar_sim.py")
+ENTRENAR_PY = os.path.join(RAIZ, "navegacion", "entrenar_sim.py")       # mapas 2D: el agente del LIDAR
+ENTRENAR_NAV = os.path.join(RAIZ, "navegacion", "entrenar_nav.py")      # mapas 3D: el navegador que maneja el robot
 CONF = os.environ.get("ROBOT_CONF") or os.path.expanduser("~/.config/robot_delivery/robot.conf")
 DIR_CONF = os.path.dirname(CONF)
 APLICADO = os.path.join(DIR_CONF, "entrenamiento_aplicado.json")
@@ -47,8 +48,8 @@ RAM_MIN_GB = 1.0
 
 NIVELES = {   # nombre: (argumentos, minutos aproximados en la Orin)
     "rapido": (["--variantes", "4", "--pruebas", "1", "--puntos", "4"], 1),
-    "normal": (["--variantes", "12", "--pruebas", "2", "--puntos", "6"], 8),
-    "completo": (["--variantes", "24", "--pruebas", "3", "--puntos", "8"], 30),
+    "normal": (["--variantes", "12", "--pruebas", "2", "--puntos", "6"], 4),
+    "completo": (["--variantes", "24", "--pruebas", "3", "--puntos", "8"], 20),
 }
 # lo único que se escribe en robot.conf: clave → (mínimo, máximo, entero, nombre)
 RANGOS = {
@@ -185,9 +186,11 @@ def empezar(base, nivel="normal"):
         os.makedirs(DIR_SHM, exist_ok=True)
         log = open(REGISTRO, "w", encoding="utf-8")
         try:
-            _proc = subprocess.Popen(["nice", "-n", "10", "python3", ENTRENAR_PY, "--mapa", base, "-j", "2",
-                                      *NIVELES[nivel][0]], stdout=log, stderr=subprocess.STDOUT,
-                                     cwd=os.path.dirname(ENTRENAR_PY), start_new_session=True)
+            orden = ([ENTRENAR_NAV, "--mapa", base, "-j", "3", "--nivel", nivel] if base.startswith("mapa3d_")
+                     else [ENTRENAR_PY, "--mapa", base, "-j", "2", *NIVELES[nivel][0]])
+            _proc = subprocess.Popen(["nice", "-n", "10", "python3", *orden], stdout=log, stderr=subprocess.STDOUT,
+                                     cwd=os.path.dirname(ENTRENAR_PY), start_new_session=True,
+                                     env=dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1"))
             _t_lanzado = time.time()
         finally:
             log.close()
@@ -293,12 +296,16 @@ def _aplicar_datos(r, base, guardado=None):
         respaldo = _respaldar_conf()
         _escribir_conf(nuevos)
         rutas = [x for x in r.get("rutas", []) if x.get("aprobada")]
-        _escribir_atomico(RUTAS, json.dumps({"mapa": base, "fecha": r.get("fecha"), "rutas": rutas},
+        # cada mapa guarda sus rutas: aplicar uno no borra las del otro
+        mapas = dict((_leer_json(RUTAS) or {}).get("mapas") or {})
+        antes_rutas = mapas.get(base)
+        mapas[base] = rutas
+        _escribir_atomico(RUTAS, json.dumps({"mapa": base, "fecha": r.get("fecha"), "rutas": rutas, "mapas": mapas},
                                             ensure_ascii=False, indent=1))
         _escribir_atomico(APLICADO, json.dumps({
             "mapa": base, "mapa_nombre": r.get("mapa_nombre"), "entrenamiento": r.get("fecha"),
             "aplicado": time.strftime("%Y-%m-%d %H:%M:%S"), "antes": antes, "despues": nuevos,
-            "respaldo": respaldo, "rutas": len(rutas), "nota": (r.get("aprendido") or {}).get("nota"),
+            "respaldo": respaldo, "antes_rutas": antes_rutas, "rutas": len(rutas), "nota": (r.get("aprendido") or {}).get("nota"),
             "guardado": guardado}, ensure_ascii=False, indent=1))
     return True, (f"Aplicado: {len(nuevos)} ajustes en robot.conf y {len(rutas)} rutas. "
                   "El agente los usa la próxima vez que explore; robot-web aplica el tope de velocidad al momento."), nuevos
@@ -319,6 +326,12 @@ def deshacer():
         quitar = [k for k, v in a["antes"].items() if k in RANGOS and v is None]
         _respaldar_conf()
         _escribir_conf(volver, quitar=quitar)
+        d = _leer_json(RUTAS) or {}
+        if isinstance(d.get("mapas"), dict):
+            d["mapas"].pop(a.get("mapa"), None)
+            if a.get("antes_rutas"):
+                d["mapas"][a["mapa"]] = a["antes_rutas"]
+            _escribir_atomico(RUTAS, json.dumps(d, ensure_ascii=False, indent=1))
         os.replace(APLICADO, APLICADO + ".deshecho")
     return True, "Listo: robot.conf quedó como antes de aplicar."
 

@@ -105,8 +105,8 @@
         <h3><svg class="ic"><use href="#i-camara"/></svg>En vivo <span class="rec" id="recVivo"></span></h3>
         <div class="herramientas">
           <div class="segmento" id="modoMapa" role="tablist" aria-label="Vista del mapa">
-            <button data-modo="plano">Plano</button>
-            <button data-modo="calor" class="on" title="Distancia a los obstáculos: rojo = el robot no cabe"><svg class="ic"><use href="#i-calor"/></svg>Calor</button>
+            <button data-modo="plano" class="on">Plano</button>
+            <button data-modo="calor" title="Distancia a los obstáculos: rojo = el robot no cabe"><svg class="ic"><use href="#i-calor"/></svg>Calor</button>
             <button data-modo="25d"><svg class="ic"><use href="#i-cubo"/></svg>2.5D</button>
           </div>
           <button class="icono-btn" id="bCamara" title="Encender la cámara (usa más RAM)"><svg class="ic"><use href="#i-camara"/></svg></button>
@@ -129,8 +129,8 @@
         </div>
         <div class="celda oscura ancha" id="celdaMapa">
           <div class="celda-cab"><span><svg class="ic"><use href="#i-mapa"/></svg>Mapa</span><span class="dato" id="mapaInfo"></span>
-            <button class="mini on" id="bSeguir" title="Seguir al robot (el mapa queda quieto y la vista se mueve con él)"><svg class="ic"><use href="#i-robot"/></svg></button>
-            <button class="mini" id="bCentrar" title="Ver todo el mapa"><svg class="ic"><use href="#i-centrar"/></svg></button>
+            <button class="mini" id="bSeguir" title="Seguir al robot (el mapa queda quieto y la vista se mueve con él)"><svg class="ic"><use href="#i-robot"/></svg></button>
+            <button class="mini on" id="bCentrar" title="Ver todo el mapa siempre (se ajusta solo cuando crece)"><svg class="ic"><use href="#i-centrar"/></svg></button>
             <button class="mini" data-max="celdaMapa" title="Agrandar"><svg class="ic"><use href="#i-maximizar"/></svg></button></div>
           <canvas id="cvMapa"></canvas>
           <img id="imgVista" alt="" hidden>
@@ -162,6 +162,7 @@
           <button data-vel="20">Lento</button><button data-vel="35" class="on">Normal</button><button data-vel="50">Rápido</button><button data-vel="80" title="80 %: la guardia de obstáculos revisa cada 10 ms y frena sola si algo queda a menos de 1.4 m">Turbo 80</button>
         </div>
         <small class="nota">W A S D · Q E giran · Espacio frena</small>
+        <button class="btn" id="bDestrabar" hidden title="Micro-pulso de 90 ms hacia atrás en las dos ruedas y frena">Destrabar motores</button>
       </div>
     </aside>
   </div>
@@ -181,6 +182,12 @@
         </div>
         <button class="btn primario ancho" id="bMapear3"><svg class="ic"><use href="#i-play"/></svg><span>Empezar un mapa nuevo</span></button>
         <div class="guia" id="guiaMapeo2"></div>
+      </div>
+      <div class="tarjeta" id="recorrer" hidden>
+        <div class="t-cab"><h3><svg class="ic"><use href="#i-robot"/></svg>Recorrer este mapa</h3><span class="etiqueta" id="eMision">—</span></div>
+        <div class="guia" id="recEstado"></div>
+        <button class="btn peligro ancho" id="recParar" hidden><svg class="ic"><use href="#i-cuadrado"/></svg><span>Detener el robot</span></button>
+        <div id="recCuerpo"></div>
       </div>
       <div class="tarjeta crece" id="detalle">
         <div class="t-cab"><h3><svg class="ic"><use href="#i-info"/></svg>Detalles</h3></div>
@@ -243,7 +250,10 @@
         <div class="botones izq">
           <button class="btn chico" id="bSimReiniciar" title="El robot vuelve al inicio y se borran los contadores"><svg class="ic"><use href="#i-refrescar"/></svg>Reiniciar</button>
           <button class="btn chico on" id="bSimLidar" title="Mostrar los rayos del LIDAR simulado"><svg class="ic"><use href="#i-radar"/></svg>LIDAR</button>
+          <button class="btn chico" id="bSimReal" title="El robot virtual copia al robot real, y desde aquí lo manejas tú o Cosmos"><svg class="ic"><use href="#i-robot"/></svg>Seguir al robot real</button>
+          <button class="btn chico" id="bSimUbicar" hidden title="Arrastra en el mapa: donde empiezas es dónde está el robot y hacia dónde arrastras es su frente"><svg class="ic"><use href="#i-pin"/></svg>Ubicar robot</button>
         </div>
+        <p class="sim-nota" id="simRealTxt" hidden></p>
       </div>
       <div class="tarjeta crece sim-entreno">
         <div class="t-cab"><h3><svg class="ic"><use href="#i-robot"/></svg>Entrenamiento</h3><span class="etiqueta" id="eEntreno">—</span>
@@ -252,7 +262,7 @@
           <button data-tab="entrenar" class="on" role="tab">Entrenar</button><button data-tab="guardados" role="tab">Guardados <span class="ent-n" id="entNGuard"></span></button>
         </div>
         <div id="entTabEntrenar">
-        <p class="sim-nota">Corre en el robot, pero sin moverlo: el agente de verdad maneja solo en el mapa, con fallas al azar (ruedas, red, LIDAR, personas).</p>
+        <p class="sim-nota">Corre en el robot, pero sin moverlo: el mismo programa que lo maneja recorre tus lugares y rutas a varias velocidades, con cajas nuevas, personas que se cruzan y ruedas disparejas. Al aplicar, el robot usa en cada tramo la velocidad que aprobó.</p>
         <div class="segmento ent-nivel" id="entNivel" aria-label="Cuánto entrena">
           <button data-nivel="rapido">Rápido</button><button data-nivel="normal" class="on">Normal</button><button data-nivel="completo">Completo</button>
         </div>
@@ -288,8 +298,16 @@
           <div><small>Choques</small><b id="simChoques">0</b></div>
         </div>
         <div class="sim-estado"><b id="simEstado">Esperando</b><small>Frente <span id="simFrente">—</span> · <span id="simPose">—</span></small></div>
+        <div class="sim-mando" id="simMando" hidden>
+          <div class="segmento chico" id="simQuien" aria-label="Quién maneja el robot real"><button data-q="yo" class="on">Manejo yo</button><button data-q="cosmos">Cosmos</button></div>
+          <div class="pad" id="simPad" aria-label="Manejo del robot real"><button data-k="q" title="Girar en el sitio (Q)"><svg class="ic"><use href="#i-girar-izq"/></svg></button><button data-k="w" title="Adelante (W)"><svg class="ic"><use href="#i-arriba"/></svg></button><button data-k="e" title="Girar en el sitio (E)"><svg class="ic"><use href="#i-girar-der"/></svg></button><button data-k="a" title="Curva a la izquierda (A)"><svg class="ic"><use href="#i-izquierda"/></svg></button><button data-k="s" title="Atrás (S)"><svg class="ic"><use href="#i-abajo"/></svg></button><button data-k="d" title="Curva a la derecha (D)"><svg class="ic"><use href="#i-derecha"/></svg></button></div>
+          <div class="segmento chico" id="simPerfil" title="Velocidad máxima (teclas 1, 2, 3)"><button data-vel="20">Lento</button><button data-vel="35">Normal</button><button data-vel="50">Rápido</button></div>
+          <small id="simMandoTxt"></small>
+          <div class="cl-chat" data-chat-cosmos></div>
+          <button class="estop chico" id="bSimStop" title="Frena el robot ya (barra espaciadora)">STOP</button>
+        </div>
         <canvas class="sim-radar" id="cvSimRadar" aria-label="LIDAR simulado"></canvas>
-        <div class="sim-sello">SIMULACIÓN · no mueve el robot real</div>
+        <div class="sim-sello" id="simSello">SIMULACIÓN · no mueve el robot real</div>
         <div class="sim-modo" id="simModo" hidden title="Este navegador no tiene WebGL (aceleración por hardware apagada o tarjeta de video sin soporte). Para el 3D completo: en Chrome, Configuración → Sistema → «Usar aceleración por hardware» y reiniciar el navegador.">Modo 2.5D · sin WebGL</div>
         <div class="vacio" id="simVacio"><svg class="ic grande"><use href="#i-robot"/></svg><p id="simVacioTxt">Cargando…</p></div>
       </div>
@@ -411,19 +429,22 @@
 
 <!-- ============================================================ AJUSTES -->
 <section class="pagina" id="pg-asistente">
-  <div class="titulo-pg"><div><h1>Asistente</h1><p>Cosmos mira la cámara y te dice qué ve. Solo informa: no mueve el robot.</p></div></div>
+  <div class="titulo-pg"><div><h1>Cosmos</h1><p>Escríbele qué hacer: entiende la orden y el robot sigue las rutas del mapa. Funciona sin internet.</p></div></div>
   <div class="grilla-asistente">
     <div class="columna">
       <div class="tarjeta">
-        <div class="t-cab"><h3><svg class="ic"><use href="#i-chat"/></svg>Cosmos</h3><span class="etiqueta" id="asFase">—</span></div>
+        <div class="t-cab"><h3><svg class="ic"><use href="#i-robot"/></svg>Control del robot</h3><span class="etiqueta" id="clEstado">—</span></div>
+        <p class="ayuda" id="clTexto">Puedes preguntarle. Para que el robot se mueva, dale el control.</p>
+        <label class="rotulo" for="asMapa">Mapa</label>
+        <select class="campo" id="asMapa"></select>
+        <div class="botones"><button class="btn primario" id="bCosmos"><svg class="ic"><use href="#i-play"/></svg><span>Darle el control a Cosmos</span></button></div>
+        <p class="nota">Cosmos entiende la orden; quien esquiva y frena es la cámara de profundidad. Espacio, STOP o cualquier mando tuyo le quita el control al instante.</p>
+      </div>
+      <div class="tarjeta">
+        <div class="t-cab"><h3><svg class="ic"><use href="#i-chip"/></svg>Modelo</h3><span class="etiqueta" id="asFase">—</span></div>
         <p class="ayuda" id="asTexto">Cosmos Reason 2 (2B) en la GPU de la Orin.</p>
-        <dl class="pares">
-          <dt>Memoria libre</dt><dd id="asRam">—</dd>
-          <dt>Cámara</dt><dd id="asCam">—</dd>
-          <dt>Se apaga solo</dt><dd id="asApaga">—</dd>
-        </dl>
-        <div class="botones"><button class="btn primario" id="bAsEncender"><svg class="ic"><use href="#i-play"/></svg><span>Encender Cosmos</span></button></div>
-        <p class="nota">Ocupa ~2.7 GB de RAM: se enciende cuando lo pides y se apaga solo tras 5 minutos sin preguntas, o al empezar un mapeo.</p>
+        <dl class="pares"><dt>Memoria libre</dt><dd id="asRam">—</dd></dl>
+        <div class="botones"><button class="btn" id="bAsEncender"><svg class="ic"><use href="#i-play"/></svg><span>Encender Cosmos</span></button></div>
       </div>
       <div class="tarjeta">
         <div class="t-cab"><h3><svg class="ic"><use href="#i-camara"/></svg>Lo que ve</h3></div>
@@ -433,18 +454,8 @@
       </div>
     </div>
     <div class="tarjeta as-chat">
-      <div class="t-cab"><h3><svg class="ic"><use href="#i-chat"/></svg>Conversación</h3><button class="btn" id="bAsLimpiar">Limpiar</button></div>
-      <div class="as-mensajes" id="asMensajes" aria-live="polite"><div class="vacio-txt">Pregúntale qué ve. Por ejemplo: «¿Está libre el paso al frente?»</div></div>
-      <div class="as-rapidas" id="asRapidas">
-        <button class="btn" data-p="¿Qué ves frente al robot?">¿Qué ves?</button>
-        <button class="btn" data-p="¿Está libre el paso al frente? ¿Hay obstáculos en el camino del robot?">¿Paso libre?</button>
-        <button class="btn" data-p="¿Hay personas cerca? ¿Dónde están y a qué distancia?">¿Hay personas?</button>
-        <button class="btn" data-p="¿Ves alguna puerta, escritorio u oficina que sirva como destino de entrega?">¿Destinos?</button>
-      </div>
-      <form class="fila-form" id="fAsistente" autocomplete="off">
-        <input class="campo" id="asPregunta" maxlength="500" placeholder="Escribe tu pregunta…">
-        <button class="btn primario" id="bAsEnviar" type="submit"><svg class="ic"><use href="#i-enviar"/></svg><span>Preguntar</span></button>
-      </form>
+      <div class="t-cab"><h3><svg class="ic"><use href="#i-chat"/></svg>Conversación</h3></div>
+      <div class="cl-chat" data-chat-cosmos></div>
     </div>
   </div>
 </section>
@@ -470,6 +481,19 @@
       <label class="rotulo">Velocidad al empezar (en este navegador)</label>
       <div class="segmento" id="aPerfil"><button data-vel="20">Lento · 20 %</button><button data-vel="35">Normal · 35 %</button><button data-vel="50">Rápido · 50 %</button></div>
       <p class="nota">Con el enlace lento, la ESP32 limita la velocidad al 30 % aunque pidas más. Soltar la tecla, cambiar de ventana o perder la conexión frena el robot.</p>
+    </div>
+    <div class="tarjeta">
+      <div class="t-cab"><h3><svg class="ic"><use href="#i-wifi"/></svg>Red WiFi del robot</h3>
+        <button class="btn chico" id="bWifiBuscar"><svg class="ic"><use href="#i-refrescar"/></svg>Buscar redes</button></div>
+      <p class="nota" id="wifiActual" style="margin-top:0">—</p>
+      <div class="lista wifi-lista" id="wifiLista"></div>
+      <form id="fWifi" autocomplete="off" hidden>
+        <label class="rotulo" for="wifiSsid">Red</label><input class="campo" id="wifiSsid" maxlength="32">
+        <div id="wifiConClave"><label class="rotulo" for="wifiClave">Clave</label><input class="campo" id="wifiClave" type="text" maxlength="64" autocapitalize="off" spellcheck="false"></div>
+        <div class="botones"><button class="btn" type="button" id="bWifiCancelar">Cancelar</button><button class="btn primario" type="submit">Conectar</button></div>
+      </form>
+      <button class="btn chico" id="bWifiOtra">Otra red (oculta)</button>
+      <div class="guia" id="respWifi"></div>
     </div>
     <div class="tarjeta">
       <div class="t-cab"><h3><svg class="ic"><use href="#i-llave"/></svg>Clave de la consola</h3></div>
@@ -503,6 +527,13 @@
       <button class="btn" id="bUnirCerrar" hidden>Cerrar</button><button class="btn primario" id="bUnirVer" hidden>Ver el mapa unido</button></div>
   </div>
 </div>
+<div class="velo" id="lugVentana" hidden>
+  <form class="dialogo" id="lugForma" role="dialog" aria-modal="true" aria-labelledby="lugTitulo">
+    <h3 id="lugTitulo">Nuevo lugar</h3>
+    <input class="campo" id="lugNombre" maxlength="40" placeholder="Nombre (ej. Recepción)" required>
+    <div class="botones"><button class="btn" type="button" id="lugCancelar">Cancelar</button><button class="btn primario" type="submit">Guardar</button></div>
+  </form>
+</div>
 <div class="velo" id="entRegVentana" hidden>
   <div class="dialogo ent-reg" role="dialog" aria-modal="true" aria-labelledby="entRegTitulo">
     <div class="t-cab"><h3 id="entRegTitulo"><svg class="ic"><use href="#i-lista"/></svg>Registro del entrenamiento</h3>
@@ -524,6 +555,7 @@
 <script src="/consola/estado.js"></script>
 <script src="/consola/cockpit.js"></script>
 <script src="/consola/mapas.js"></script>
+<script src="/consola/recorrer.js"></script>
 <script src="/consola/simulador.js"></script>
 <script src="/consola/salud.js"></script>
 <script src="/consola/calibrar.js"></script>

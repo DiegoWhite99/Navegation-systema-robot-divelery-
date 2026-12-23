@@ -1,4 +1,4 @@
-"""Puente Orin <-> ESP32-S3 (firmware ~/Documents/ROS/esp32/robot_motores).
+"""Puente Orin <-> ESP32-S3 (firmware ~/Documents/ROS/esp32/robot_freno).
 
 Transporte (ESP_TRANSPORTE en robot.conf):
   cable (desde el 2026-12-09, el del robot)  cable USB con aislamiento galvánico (ADuM3160)
@@ -64,6 +64,7 @@ HOMBRE_MUERTO_S = 0.35     # sin teclas por este tiempo -> STOP
 BAUDIOS_CABLE = (921600, 115200)
 CAMBIAR_BAUDIOS_S = 1.5    # sin una línea válida en ese tiempo: probar la otra velocidad
 PERIODO_ESTADO_S = 0.10    # STATUS a la ESP32: telemetría y medición del enlace (10 por segundo)
+PERIODO_ESTADO_CABLE_S = 0.05   # por cable, 20 por segundo: con eso se calcula dónde está el robot (odometría)
 ESPERA_RESPUESTA_S = 1.0   # una pregunta sin respuesta en este tiempo cuenta como perdida
 ENLACE_LENTO_S = 0.30      # sin oír a la ESP32 este tiempo -> enlace lento
 ENLACE_CAIDO_S = 0.80      # sin oír a la ESP32 este tiempo -> enlace caído (no se deja mover)
@@ -86,7 +87,7 @@ DIRECCIONES = ("FWD", "REV", "LEFT", "RIGHT")
 # responde ERR sin frenar, así que a ese nunca se le manda: el puente frena en su lugar.
 GIROS = ("ROTL", "ROTR")
 # Sentido adelante/atrás: desde el 2026-12-03 lo corrige el firmware (DIR_*_AVANZAR e
-# INVERTIR_HALL_* en robot_motores.ino), así que va en False. True intercambia FWD/REV y el signo
+# INVERTIR_HALL_* en robot_freno.ino), así que va en False. True intercambia FWD/REV y el signo
 # de MOVE: con el firmware actual invertiría dos veces.
 INVERTIR_ADELANTE = False
 _INVERSO = {"FWD": "REV", "REV": "FWD"}
@@ -548,7 +549,7 @@ class PuenteESP32:
                 self.cortes.popleft()
 
     def _preguntar_estado(self, ahora):
-        if ahora - self.t_status < PERIODO_ESTADO_S:
+        if ahora - self.t_status < (PERIODO_ESTADO_CABLE_S if self.transporte == "cable" else PERIODO_ESTADO_S):
             return
         if not self.firmware_numera and self.status_espera is not None:
             return   # firmware sin números: una pregunta a la vez para poder medir
@@ -727,7 +728,7 @@ class PuenteESP32:
 
     def accion(self, nombre):
         nombre = str(nombre).upper()
-        if nombre not in ("RESET", "IMU", "SYNC", "INVYAW"):
+        if nombre not in ("RESET", "IMU", "SYNC", "INVYAW", "UNSTUCK"):
             return False
         return self._enviar(nombre)
 
@@ -745,4 +746,5 @@ class PuenteESP32:
         return {"conectada": conectada, "puerto": donde, "transporte": self.transporte,
                 "error": err, "orden": self.ultima_orden,
                 "telemetria": self.telemetria if fresca else {}, "eventos": self.eventos,
+                "telemetria_edad_s": round(ahora - self.t_telemetria, 3) if fresca else None,
                 "enlace": self.enlace()}

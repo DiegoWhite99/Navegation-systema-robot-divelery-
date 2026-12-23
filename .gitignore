@@ -9,6 +9,7 @@ vision/.venv/
 
 # Claves del firmware (lo genera cargar_esp32.sh) y compilados
 esp32/robot_motores/red_config.h
+esp32/backup_esp32-s3/
 esp32/robot_motores/build/
 build/
 

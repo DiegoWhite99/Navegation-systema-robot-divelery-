@@ -39,7 +39,7 @@ PROMPT = (
     "Tu trabajo:\n"
     "1) Identificar qué hay y dónde está (a la izquierda, al frente, a la derecha, y a qué "
     "distancia).\n"
-    "2) Señalar obstáculos en el camino del robot y decir si el paso al frente está libre.\n"
+    "2) Nombrar los obstáculos que se ven. NO digas si el paso está libre: eso lo mide la cámara de profundidad.\n"
     "3) Ayudar a reconocer destinos de entrega (oficinas, escritorios, puertas, recepción).\n"
     "Reglas:\n"
     "- Responde SIEMPRE en español de Colombia, directo y breve (máximo 4 frases).\n"
@@ -223,6 +223,12 @@ def preguntar(pregunta, historial):
                     yield trozo
     except Exception as e:     # noqa: BLE001 - se le cuenta a la persona
         yield f"\n[No pude hablar con Cosmos: {e}]"
+    _ultimo_uso = time.time()
+
+
+def usar():
+    """Alguien lo está usando: no lo apagues todavía."""
+    global _ultimo_uso
     _ultimo_uso = time.time()
 
 
