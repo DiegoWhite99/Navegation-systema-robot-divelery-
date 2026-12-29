@@ -24,7 +24,7 @@ import time
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 CALIBRATION = os.path.join(AQUI, "calibration")
-FIRMWARE = os.path.join(os.path.dirname(AQUI), "esp32", "robot_freno", "robot_freno.ino")
+FIRMWARE = os.path.join(os.path.dirname(AQUI), "esp32", "robot_delivery", "robot_delivery.ino")
 
 # Medidas del robot en robot.conf: (por defecto, mínimo, máximo, nombre). Los valores por defecto
 # son los que supone navegacion/agente.py si no están anotadas.
@@ -198,7 +198,7 @@ def diagnosticar_ruedas(medida, vio, constantes=None):
         partes = [r["texto"] for r in ruedas.values() if r["nivel"] != "ok"] + avisos
         texto = " ".join(partes)
         if cambios:
-            texto += (" Cambia en esp32/robot_freno/robot_freno.ino: " + "; ".join(cambios)
+            texto += (" Cambia en esp32/robot_delivery/robot_delivery.ino: " + "; ".join(cambios)
                       + f". Luego carga el firmware: {CARGAR}. No cambies INVERTIR_ADELANTE en el puente.")
     return {"nivel": nivel, "texto": texto, "ruedas": ruedas, "cambios": cambios, "avisos": avisos}
 

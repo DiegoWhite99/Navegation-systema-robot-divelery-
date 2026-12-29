@@ -10,6 +10,7 @@ import re
 import threading
 import time
 import urllib.error
+import unicodedata
 import urllib.request
 
 import asistente
@@ -132,6 +133,23 @@ def _entender(texto, d):
     return o
 
 
+def _llano(s):
+    return "".join(c for c in unicodedata.normalize("NFD", str(s).lower()) if unicodedata.category(c) != "Mn")
+
+
+def _corregir(texto, accion, destino, d):
+    """Cosmos confunde «sigue la ruta pasillo 4» con ir al Inicio: manda el nombre que la persona sí escribió y, si pidió una
+    ruta sin nombrar un lugar, es la ruta del mapa."""
+    t, rutas = _llano(texto), [r["nombre"] for r in d["rutas"]]
+    if accion not in ("ir", "ruta"):
+        return destino
+    for n in sorted(rutas + [x["nombre"] for x in d["lugares"]], key=len, reverse=True):
+        if _llano(n) in t:
+            return n
+    pide_ruta = accion == "ruta" or re.search(r"\b(ruta|recorrido|recorre\w*|circuito|pasillo|mapa)\b", t)
+    return rutas[0] if pide_ruta and rutas and destino not in rutas else destino
+
+
 def _encender(turno):
     if asistente._listo():
         return True
@@ -198,6 +216,7 @@ def _turno_de(texto, base, turno):
         if turno != _turno:
             return
         a, destino = o["accion"], o["destino"]
+        destino = _corregir(texto, a, destino, d)
         if a == "parar":
             return detener()
         if a in ("ir", "ruta"):

@@ -14,6 +14,7 @@ import numpy as np
 AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [AQUI, os.path.join(AQUI, "..", "comandos")]
 from agente import Config
+from fuerza import Fuerza, RuedasPiso
 from agente_camara import SECTOR, VISTA, sin_fondo
 from navegador import OCUPADO, Navegador, Plano
 import probar_camara as pc
@@ -65,7 +66,7 @@ def simular(plano, real, paradas, cfg, rng, cajas=0, persona=False, tope=600, de
     nav.ir(paradas[1], 0.0)
     v = w = dist = 0.0
     dt, cola = 0.1, []
-    fw, fg = rng.uniform(.8, 1.2), rng.uniform(.7, 1.3)
+    piso, fuerza = RuedasPiso(rng), Fuerza()          # ruedas que se traban con poca fuerza, como las de verdad
     ex, ey, ea = rng.normal(0, deriva, 3) * [1, 1, 25]
     ry = pc.RAYOS
     esq = np.array([[a, b] for a in np.linspace(-cfg.largo / 2, cfg.largo / 2, 5) for b in np.linspace(-cfg.ancho / 2, cfg.ancho / 2, 6)])
@@ -120,13 +121,9 @@ def simular(plano, real, paradas, cfg, rng, cajas=0, persona=False, tope=600, de
                 fin = "ok"
                 break
             nav.ir(paradas[n], t)
-        cola.append(ord_)
+        cola.append((ord_.cmd, fuerza.paso(ord_.cmd, ord_.vel, piso.tele(), t)))
         ord_ = cola.pop(0) if len(cola) > 2 else cola[0]
-        V, Wg = ord_.vel / 100 * .9 * fw, ord_.vel * 1.4 * fg
-        vo, wo = {"FWD": (V, rng.normal(3, 2)), "LEFT": (V * .7, 25), "RIGHT": (V * .7, -25), "ROTL": (0, Wg),
-                  "ROTR": (0, -Wg), "REV": (-V, 0), "STOP": (0, 0)}[ord_.cmd]
-        v += (vo - v) * .45
-        w += (wo - w) * .45
+        v, w = piso.mover(ord_[0], ord_[1], dt)
         x += v * math.cos(th) * dt; y += v * math.sin(th) * dt; th += math.radians(w) * dt
         dist += abs(v) * dt
         e = esq @ np.array([[math.cos(th), math.sin(th)], [-math.sin(th), math.cos(th)]]) + [x, y]

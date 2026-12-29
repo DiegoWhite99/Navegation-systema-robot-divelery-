@@ -6,6 +6,7 @@ ROBOT DELIVERY · comandos
   panel_url             la consola del robot en el navegador: http://IP-del-robot:6080 (con clave;
                         Cockpit, Mapas, Salud, Calibrar). panel_url clave = cambiarla
   calibration           revisa que todo esté bien (energía, red, servicios, ESP32, firma, IMU, Hall, sensores)
+  preparar_robot        prepara el robot para pruebas autónomas (en el aire: revisa, carga firmware, calibra)
   stop_now              ¡frena los motores ya!
   prueba_enlace [seg]   mide la respuesta de la ESP32 por WiFi (meta < 1 s); solo mide
   abrir_panel [url|robot|reiniciar|cerrar|forzar]   el panel; con "ssh -Y robotic abrir_panel" en tu PC

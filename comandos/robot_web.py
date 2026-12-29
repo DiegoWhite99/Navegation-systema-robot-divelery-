@@ -403,7 +403,11 @@ class ControlAgente:
 
     def resumen(self):
         porque = self.porque_no()
-        return {"permitido": porque is None, "motivo": porque or ""}
+        r = {"permitido": porque is None, "motivo": porque or ""}
+        m = leer_json(MISION_JSON, {}) or {}
+        if m.get("activa") and time.time() - m.get("t", 0) < 1 and m.get("pose"):
+            r["mision"] = {"base": m.get("base"), "pose": m["pose"]}      # el simulador copia al robot con esto, cada 0.25 s
+        return r
 
 
 control_agente = ControlAgente()

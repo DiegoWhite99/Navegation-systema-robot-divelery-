@@ -329,7 +329,14 @@
   }
   function leerReal(m) {
     if (!real) return;
-    const t = m && m.conectada && m.telemetria;
+    const t = m && m.conectada && m.telemetria, mis = m && m.agente && m.agente.mision;
+    real.mis = !!(mis && mis.base === selBase);
+    if (real.mis) {                                  // en misión manda la pose del robot, fresca en cada lectura: van al tiempo
+      real.viva = true; real.ant = null;
+      real.x = mis.pose[0]; real.y = mis.pose[1]; real.th = mis.pose[2] * Math.PI / 180;
+      if (real.fuente !== 'camara') { real.fuente = 'camara'; pintarReal(); }
+      return;
+    }
     real.viva = !!(t && t.odoIzq != null);
     if (!real.viva) { real.ant = null; return; }     // sin datos: al volver no se inventa el tramo perdido
     const a = real.ant, imu = t.imuOk !== false && t.yawAct != null;
@@ -349,7 +356,7 @@
     if (!real) return;
     const u = c && c.ubicacion, p = u && u.estado === 'ubicado' && c.ubicando === selBase && u.pose, antes = real.fuente;
     real.fuente = p ? 'camara' : 'ruedas';
-    if (p) { real.x = p.x; real.y = p.y; real.th = p.yaw; }
+    if (p && !real.mis) { real.x = p.x; real.y = p.y; real.th = p.yaw * Math.PI / 180; }      // la ubicación da grados
     if (antes !== real.fuente) pintarReal();
   }
   function pasoReal(dt) {
@@ -948,6 +955,18 @@
     }
     rutasBuf = subir(m, gl.LINES, rutasBuf);
   }
+  // Entrenar con el robot REAL: recorre la ruta del mapa de verdad y el robot virtual lo copia al mismo tiempo
+  async function entrenarReal() {
+    if (!selBase || !selBase.startsWith('mapa3d_')) { avisar('Escoge en Escena un mapa hecho con la cámara 3D.', 'aviso'); return; }
+    const d = await pedir('/sistema/recorrer/' + selBase);
+    if (!d.ok || !d.listo || !d.rutas.length) { avisar(d.error || 'Este mapa todavía no tiene una ruta para recorrer.', 'aviso'); return; }
+    const ruta = d.rutas[0].nombre;
+    if (!await Mision.empezar({base: selBase, destino: ruta, veces: 1, ida_vuelta: true}, `«${ruta}» con el robot REAL`)) return;
+    if (!real) ponerReal(true);
+  }
+  RD.on('mision', e => {                             // si la misión es de este mapa, el simulador se pone a copiarla solo
+    if (RD.pagina === 'simulador' && e.activa && e.base === selBase && !real && mundo) ponerReal(true);
+  });
   async function entrenar() {
     if (!selBase) { avisar('El entrenamiento necesita un mapa real: escoge uno en Escena.', 'aviso'); return; }
     $('bEntrenar').disabled = true;
@@ -1202,6 +1221,7 @@
       nivelEnt = b.dataset.nivel; $$('#entNivel [data-nivel]').forEach(x => x.classList.toggle('on', x === b));
     }));
     $('bEntrenar').addEventListener('click', entrenar);
+  $('bEntReal').addEventListener('click', entrenarReal);
     $$('#entTabs [data-tab]').forEach(b => b.addEventListener('click', () => ponerTab(b.dataset.tab)));
     $('bEntRegistro').addEventListener('click', () => abrirRegistro(true));
     $('bEntRegCerrar').addEventListener('click', () => abrirRegistro(false));

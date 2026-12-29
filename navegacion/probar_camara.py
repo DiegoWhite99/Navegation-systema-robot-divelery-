@@ -10,6 +10,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from agente import Config
+from fuerza import Fuerza, RuedasPiso
 from agente_camara import SECTOR, VISTA, AgenteCamara
 
 R = 0.05
@@ -48,7 +49,7 @@ def correr(arg):
     dt, cola, dist, vistas, golpes, persona_g = 0.1, [], 0.0, set(), 0, 0
     perso = np.array([7.0, 4.8])
     esq = np.array([[a, b] for a in np.linspace(-.17, .17, 5) for b in np.linspace(-.23, .23, 6)])
-    fw, fg = rng.uniform(.8, 1.2), rng.uniform(.7, 1.3)
+    piso, fuerza = RuedasPiso(rng), Fuerza()
     vista = None
     for i in range(int(420 / dt)):
         t = i * dt
@@ -70,13 +71,9 @@ def correr(arg):
             g = np.degrees(RAYOS)
             vista = (pts, {s: bool(sin[np.abs(g - s) < SECTOR].mean() > .85) for s in range(-VISTA, VISTA + 1, SECTOR)})
         o = ag.paso(vista, math.degrees(th), v * dt * rng.uniform(.93, 1.07), t)
-        cola.append(o)
+        cola.append((o.cmd, fuerza.paso(o.cmd, o.vel, piso.tele(), t)))
         o = cola.pop(0) if len(cola) > 2 else cola[0]     # 0.2 s de retardo
-        V, Wg = o.vel / 100 * .9 * fw, o.vel * 1.4 * fg
-        vo, wo = {"FWD": (V, rng.normal(3, 2)), "LEFT": (V * .7, 25), "RIGHT": (V * .7, -25), "ROTL": (0, Wg),
-                  "ROTR": (0, -Wg), "STOP": (0, 0)}[o.cmd]
-        v += (vo - v) * .45
-        w += (wo - w) * .45
+        v, w = piso.mover(o[0], o[1], dt)
         x += v * math.cos(th) * dt; y += v * math.sin(th) * dt; th += math.radians(w) * dt
         dist += v * dt
         vistas.add((int(x), int(y)))

@@ -160,8 +160,14 @@ class Vistas:
         self.m[self._celdas(x, y, yaw, fx.ravel(), fy.ravel())] = True
 
 
+def giro_de(hist, yaw, t):
+    """°/s medidos en los últimos 0.3 s."""
+    return _dif(yaw, hist[0][1]) / (t - hist[0][0]) if hist and t - hist[0][0] > 0.08 else 0.0
+
+
 class AgenteCamara:
     PARAR, SEGUIR, LENTO, ESCOGER = 0.85, 1.10, 1.70, 1.40     # m libres desde la nariz
+    SOBRA = 28.0              # grados de más que revisa antes de girar
     QUIETO_S = 0.6            # quieto antes de mirar: imagen firme y RTAB-Map no se pierde
     PULSO_S, PASO_G = 0.9, 35.0
     MARGEN = 0.07
@@ -182,6 +188,8 @@ class AgenteCamara:
         self.fallos = self.trabas = 0
         self.avance, self.t_avance, self.desde_giro = 0.0, 0.0, 0.0
         self.w_por_pct = cfg.giro_w_por_pct        # los muestra la consola, como el otro agente
+        self.cortos = 0                  # intentos de giro corto hacia el mismo rumbo
+        self.solto, self.giros_t, self.inercia = None, [], 0.35      # s que sigue girando después de soltar
         self.w_medida = None
         self.perdido_t, self.yaw_bien, self.no_volver = None, None, -1e9
 
@@ -204,8 +212,17 @@ class AgenteCamara:
         return max(0.0, min(ALCANCE, float(largo[m].min()) - self.cfg.largo / 2)) if m.any() else ALCANCE
 
     def puede_girar(self):
-        r = math.hypot(self.cfg.ancho, self.cfg.largo) / 2 + 0.01
+        r = math.hypot(self.cfg.ancho, self.cfg.largo) / 2 + 0.035      # lo que recuerda tiene 2–3 cm de error
         return not len(self.puntos) or float(np.hypot(*self.puntos.T).min()) > r
+
+    def _atras_libre(self):
+        """No ve atrás: solo retrocede por donde acaba de pasar y si no recuerda nada ahí."""
+        a = math.radians(self.yaw)
+        x, y = self.x - 0.40 * math.cos(a), self.y - 0.40 * math.sin(a)
+        if not any(self.t - th < 90 and math.hypot(x - hx, y - hy) < 0.20 for hx, hy, th in self.huella):
+            return False
+        p = self.puntos
+        return not len(p) or not ((p[:, 0] < 0) & (p[:, 0] > -0.70) & (np.abs(p[:, 1]) < 0.30)).any()
 
     def _repetido(self, yaw, t):
         """¿Por ahí ya pasó? (huella de hace más de 8 s a 1.2 m en ese rumbo)"""
@@ -231,13 +248,14 @@ class AgenteCamara:
         return Orden(cmd, int(vel), self.estado, texto, d)
 
     def _girar_a(self, yaw, t):
-        self.rumbo, self.pulso = yaw, None
+        self.rumbo, self.pulso, self.solto, self.cortos = yaw, None, None, 0
         self._cambiar("GIRA", t)
 
     def paso(self, vista, yaw, avance, t, edad=0.0, enlace="ok", objetivo=None, ubicado=True):
         """vista = percibir(...); yaw de la IMU; avance = m desde el paso anterior (ruedas)."""
         c = self.cfg
         self.objetivo = objetivo
+        self.t = t
         giro = 0.0 if self.yaw is None else _dif(yaw, self.yaw)
         self.yaw = yaw
         self.x += avance * math.cos(math.radians(yaw))
@@ -368,16 +386,27 @@ class AgenteCamara:
     def _gira(self, t):
         falta = _dif(self.rumbo, self.yaw)
         if self.pulso is None:
-            if abs(falta) <= max(4.0, min(8.0, (self.w_medida or 0.0) * 0.2)):   # menos que eso no lo afina
+            if t - self.t_mov < self.QUIETO_S:      # primero termina de frenar: viene girando por la inercia
+                return self._orden("STOP", 0, "Giro por pasos", t)
+            if self.solto:                          # cuánto siguió girando después de soltar: aprende a soltar antes
+                y0, w0, lado = self.solto
+                self.solto = None
+                if w0 > 5:
+                    self.inercia += 0.5 * (max(0.1, min(0.7, _dif(self.yaw, y0) * lado / w0)) - self.inercia)
+            # al despegar da un tirón y se puede pasar: tras cada intento corto acepta un poco más de error y corrige avanzando
+            if abs(falta) <= min(20.0, 5.0 + 5.0 * max(0, self.cortos - 1)):
                 self.fallos = 0
                 self._cambiar("BUSCA", t)           # la búsqueda sigue donde iba
                 return self._orden("STOP", 0, "Miro por dónde seguir", t)
-            if t - self.t_mov < self.QUIETO_S:
-                return self._orden("STOP", 0, "Giro por pasos", t)
             if not self.puede_girar():
+                if self._atras_libre():
+                    self._cambiar("RETROCEDE", t)
+                    return self._orden("STOP", 0, "Tengo algo pegado: retrocedo un poco para poder girar", t)
                 self._cambiar("ATASCADO", t)
                 return self._orden("STOP", 0, "Tengo algo pegado: no puedo girar sin tocarlo", t)
             self.pulso = {"t": t, "yaw": self.yaw, "lado": 1 if falta > 0 else -1}
+            self.giros_t = []
+            self.cortos += abs(falta) < 35
         p = self.pulso
         hecho = _dif(self.yaw, p["yaw"]) * p["lado"]
         if hecho < -15:
@@ -386,16 +415,24 @@ class AgenteCamara:
         dur = t - p["t"]
         if dur > 0.3 and hecho > 3:
             self.w_medida = hecho / dur
-        frenado = (self.w_medida or 0.0) * 0.2      # lo que sigue girando mientras frena
+        w = abs(giro_de(self.giros_t, self.yaw, t))
+        frenado = w * self.inercia                  # lo que sigue girando mientras frena
+        self.giros_t = [q for q in self.giros_t if t - q[0] < 0.35] + [(t, self.yaw)]
         if (dur > 0.15 and falta * p["lado"] - frenado <= 2) or dur > (self.PULSO_S if hecho > 3 else 1.6):
             self.fallos = self.fallos + 1 if hecho < 3 and dur > 1.2 else 0
-            self.pulso = None
+            self.pulso, self.solto = None, (self.yaw, w, p["lado"])
             if self.fallos >= 3:
                 self.fallos = 0
                 self._cambiar("ATASCADO", t)
                 return self._orden("STOP", 0, "No logro girar aquí. Ayúdame moviéndome un poco.", t)
             return self._orden("STOP", 0, "Giro por pasos", t)
         return self._orden("ROTL" if p["lado"] > 0 else "ROTR", self.cfg.vel_giro, "Giro para mirar", t)
+
+    def _retrocede(self, t):
+        if t - self.t_estado > 2.0 or not self._atras_libre():
+            self._cambiar("BUSCA", t)
+            return self._orden("STOP", 0, "Miro por dónde seguir", t)
+        return self._orden("REV", self.cfg.vel_min, "Retrocedo un poco para poder girar", t)
 
     def _atascado(self, t):
         if t - self.t_estado > 6.0:

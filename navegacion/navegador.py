@@ -338,14 +338,17 @@ class Navegador(AgenteCamara):
             return self._apuntar(rel, t)
         # el rumbo más parecido al de la ruta por el que cabe
         cerca = float(np.hypot(*self.puntos.T).min()) if len(self.puntos) else 9.0
-        mejor = None
-        pared = self.plano.nuevos_cerca(self.pose, t, 0.7, True)
+        mejor, girar = None, None
+        pared = self._alrededor()
+        recto = self._derecho(pared)
         for g in range(-25, 26, 5):
             d, pide = self._freno(g)
             if d >= pide and not self._roza(pared, g):
                 nota = abs(_dif(g, rel)) - 6.0 * min(d, 1.5)
                 if mejor is None or nota < mejor[0]:
                     mejor = (nota, g, d)
+                if abs(g) >= 10 and (girar is None or nota < girar[0]):
+                    girar = (nota, g)
         d0, pide0 = self._freno(0)
         if mejor is None or abs(_dif(mejor[1], rel)) > 20:
             if self.dist_meta() < self.CERCA and self.dist_meta() < d0 + 0.6:
@@ -354,42 +357,67 @@ class Navegador(AgenteCamara):
             return self._orden("STOP", 0, "Hay algo en la ruta: me detengo", t)
         g, d = mejor[1], mejor[2]
         # de frente no cabe, o está junto a algo: primero gira en el sitio y luego avanza derecho
-        if d0 < pide0 or (cerca < 0.60 and abs(g) >= 15) or (g and self._roza(pared, 0)):
-            return self._apuntar(g, t)
+        if d0 < pide0 or (cerca < 0.60 and abs(g) >= 15) or (g and not recto):
+            # un giro de 5° no lo afina y se quedaría pidiéndolo siempre: gira a uno de 10° o más por el que quepa
+            return self._apuntar(g if abs(g) >= 10 or not girar else girar[1], t)
         lento = min(d, d0) < self.LENTO or abs(rel) > 15 or cerca < 0.5 or self.queda() < 0.8 \
             or self.zonas.sin_ver(self.x, self.y, self.yaw) > 0.3
         vel = c.vel_min if lento else c.vel
-        if abs(g) >= 10 and cerca > 0.45:
+        if abs(g) >= 10 and self._curva(pared, g):
             return self._orden("LEFT" if g > 0 else "RIGHT", vel, "Sigo la ruta", t)
         return self._orden("FWD", vel, "Sigo la ruta", t)
 
-    def puede_girar(self, g=None):
-        """¿Las esquinas pasan sin tocar nada al girar g grados? Mira lo que recuerda y la sombra de los objetos nuevos."""
-        g = _dif(self.rumbo, self.yaw) if g is None else g
-        p = np.vstack([self.puntos.reshape(-1, 2), self.plano.nuevos_cerca(self.pose, self.t)])
-        p = p[np.hypot(*p.T) < 0.36]
+    MARGEN_M = 0.05           # m por lado: al corregir la ubicación, lo anotado se corre hasta 4–5 cm
+
+    def _cabe(self, p, poses):
+        """¿El robot pasa por esas poses (x, y, grados; relativas a la de ahora) sin acercarse a menos de MARGEN_M de los puntos p?
+        A lo que ya está más cerca que eso no se le puede acercar más. Lo que cae muy adentro del robot es error de ubicación."""
         if not len(p):
             return True
-        L, A = self.cfg.largo / 2 + 0.02, self.cfg.ancho / 2 + 0.02
-        ya = (np.abs(p[:, 0]) < L) & (np.abs(p[:, 1]) < A)
-        p = p[~ya]                                    # lo que ya marca dentro del robot es error de medida
-        for k in np.arange(4, abs(g) + 8, 4):
-            a = math.radians(math.copysign(k, g))
-            q = np.column_stack([p[:, 0] * math.cos(a) + p[:, 1] * math.sin(a), -p[:, 0] * math.sin(a) + p[:, 1] * math.cos(a)])
-            if ((np.abs(q[:, 0]) < L) & (np.abs(q[:, 1]) < A)).any():
-                return False
-        return True
+        L, A = self.cfg.largo / 2, self.cfg.ancho / 2
+        c0 = np.maximum(np.abs(p[:, 0]) - L, np.abs(p[:, 1]) - A)
+        p, c0 = p[c0 > -0.04], c0[c0 > -0.04]
+        tope = np.minimum(self.MARGEN_M, c0 - 0.008)
+        q = np.asarray(poses, float)
+        x, y, co, se = p[:, 0] - q[:, :1], p[:, 1] - q[:, 1:2], np.cos(np.radians(q[:, 2:])), np.sin(np.radians(q[:, 2:]))
+        return not ((np.maximum(np.abs(x * co + y * se) - L, np.abs(y * co - x * se) - A)) < tope).any()
 
-    def _roza(self, p, g, largo=0.30):
-        """¿Avanzar 30 cm hacia g roza algo que está en el mapa o anotado, aunque la cámara ya no lo vea?"""
-        L, A = self.cfg.largo / 2, self.cfg.ancho / 2 + 0.02 + self.plano.res / 2     # el punto es el centro de una celda
-        p = p[~((np.abs(p[:, 0]) < L) & (np.abs(p[:, 1]) < A - 0.04))]      # «dentro» del robot es error de ubicación
+    def _alrededor(self):
+        """Lo que recuerda, lo nuevo anotado en el mapa y las paredes del mapa, a menos de 0.8 m."""
+        p = np.vstack([self.puntos.reshape(-1, 2), self.plano.nuevos_cerca(self.pose, self.t, 0.8, True)])
+        p = p[np.hypot(*p.T) < 0.75]
+        return p[np.unique(np.round(p / 0.02).astype(int), axis=0, return_index=True)[1]] if len(p) else p      # uno cada 2 cm
+
+    def puede_girar(self, g=None):
+        """Girar en el sitio g grados, contando lo que se puede pasar por el tirón del arranque."""
+        g = _dif(self.rumbo, self.yaw) if g is None else g
+        return self._cabe(self._alrededor(), [(0, 0, math.copysign(k, g)) for k in np.arange(4, abs(g) + self.SOBRA, 4)])
+
+    def _derecho(self, p, largo=0.30, g=0.0):
+        """Avanzar derecho hacia g (desviándose hasta 4° a cada lado, como de verdad)."""
         a = math.radians(g)
-        x, y = p[:, 0] * math.cos(a) + p[:, 1] * math.sin(a), -p[:, 0] * math.sin(a) + p[:, 1] * math.cos(a)
-        return bool(((x > 0) & (x < L + largo) & (np.abs(y) < A)).any())
+        return self._cabe(p, [(d * math.cos(a), d * math.sin(a), g + e * d / largo) for d in np.arange(0.06, largo + .01, 0.08) for e in (-4, 4)])
+
+    def _curva(self, p, g):
+        """LEFT/RIGHT: la rueda de adentro queda casi quieta y el robot gira alrededor de ella; luego sigue derecho."""
+        s, h = math.copysign(0.20, g), []
+        for k in np.arange(3, abs(g) + 12, 3):
+            a = math.radians(math.copysign(k, g))
+            h.append((s * math.sin(a), s * (1 - math.cos(a)), math.degrees(a)))
+        x, y, q = h[-1]
+        a = math.radians(q)
+        return self._cabe(p, h + [(x + d * math.cos(a), y + d * math.sin(a), q) for d in (0.08, 0.16, 0.24)])
+
+    def _roza(self, p, g):
+        """¿Seguir hacia g roza algo que está en el mapa o anotado, aunque la cámara ya no lo vea?"""
+        return not self._derecho(p, g=g)
 
     def _apuntar(self, g, t):
         """Girar en el sitio hacia g; si no cabe girando, primero retrocede."""
+        if not self.puede_girar(g):                   # con algo al lado no cabe girando: si adelante está libre, avanza un poco primero
+            d, pide = self._freno(0)
+            if d > pide + 0.15 and self._derecho(self._alrededor(), 0.15):
+                return self._orden("FWD", self.cfg.vel_min, "Avanzo un poco para poder girar", t)
         self.giros = [x for x in self.giros if t - x < 20] + [t]
         if len(self.giros) > 6 or not self.puede_girar(g):      # girando y girando sin avanzar: salir de ahí
             self.giros = []
@@ -417,15 +445,6 @@ class Navegador(AgenteCamara):
                 return self._orden("STOP", 0, "Retrocedo un poco para rodearlo", t)
             self._cambiar("PLANEA", t)
         return self._orden("STOP", 0, "Hay algo en la ruta: espero a que se quite", t)
-
-    def _atras_libre(self):
-        """No ve atrás: solo retrocede por donde acaba de pasar y si no recuerda nada ahí."""
-        a = math.radians(self.yaw)
-        x, y = self.x - 0.40 * math.cos(a), self.y - 0.40 * math.sin(a)
-        if not any(self.t - th < 90 and math.hypot(x - hx, y - hy) < 0.20 for hx, hy, th in self.huella):
-            return False
-        p = self.puntos
-        return not len(p) or not ((p[:, 0] < 0) & (p[:, 0] > -0.70) & (np.abs(p[:, 1]) < 0.30)).any()
 
     def _retrocede(self, t):
         if t - self.t_estado > 1.6 or not self._atras_libre():

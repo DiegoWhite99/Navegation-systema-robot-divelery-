@@ -133,7 +133,7 @@ def main():
                mejora=round(q["nota"] - por_vel[ref]["nota"], 1),
                # se pueden usar las rutas aprobadas; las demás siguen a la velocidad de «sin entrenar»
                listo_para_aplicar=bool(seguras) and q["choques"] == 0,
-               limites_esp32=dict(vel_max_pct=int(vel), vel_giro_max_pct=int(cfg.vel_giro)), rutas=rutas,
+               limites_esp32=dict(vel_max_pct=40, vel_giro_max_pct=40), rutas=rutas,
                por_velocidad={str(v): c for v, c in por_vel.items()}, sin_paso=[f"{x} → {y}" for x, y in sin_paso],
                fallas=[dict(ruta=f"{k[0]} → {k[1]}", vel=v, fin=r["fin"], lugar=r["lugar"]) for (k, v), rs in res.items() for r in rs if r["fin"] != "ok"][:60])
     carpeta = os.path.join(E.SALIDA, base)

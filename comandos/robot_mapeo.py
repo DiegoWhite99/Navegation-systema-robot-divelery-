@@ -826,6 +826,20 @@ class Mapeo:
         return True, f"Explorando: el robot avanza solo y hace el mapa {'3D con la cámara' if camara else '2D'}."
 
     # ------------------------------------------------------------ misión (recorrer un mapa guardado)
+    def _soltando_ubic(self, hacer):
+        """Empezar un mapa o explorar cuando quedó encendida la ubicación de una misión: primero la cierra."""
+        if not self.ubic:
+            self.responder(*hacer()[::-1])
+            return
+
+        def ir():
+            self.dejar_ubicar("Cierro el mapa guardado para empezar uno nuevo.")
+            fin = time.monotonic() + 25
+            while self.ubic and time.monotonic() < fin:
+                time.sleep(0.3)
+            self.responder(*hacer()[::-1])
+        threading.Thread(target=ir, daemon=True).start()
+
     def mision(self, plan):
         base = str(plan.get("base") or "")
         with self.lock:
@@ -1058,7 +1072,7 @@ class Mapeo:
                 if tipo != "2d" and not mapeo_3d_permitido():
                     self.responder(MAPEO_3D_APAGADO, False)
                 else:
-                    self.responder(*self.empezar(tipo, pedido.get("nombre"))[::-1])
+                    self._soltando_ubic(lambda p=pedido, t=tipo: self.empezar(t, p.get("nombre")))
             elif accion == "terminar":
                 self.responder(*self.terminar()[::-1])
             elif accion == "lugar":
@@ -1075,7 +1089,7 @@ class Mapeo:
                     threading.Thread(target=lambda p=pedido: self.responder(*self.mision(p.get("plan") or {})[::-1]),
                                      daemon=True).start()
                 elif pedido.get("orden") == "explorar":
-                    self.responder(*self.explorar(pedido.get("nombre"))[::-1])
+                    self._soltando_ubic(lambda p=pedido: self.explorar(p.get("nombre")))
                 else:
                     self.responder(*self.detener_agente()[::-1])
         if os.path.exists(P.PEDIDO_OJOS):

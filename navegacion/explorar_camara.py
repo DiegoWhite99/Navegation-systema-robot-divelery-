@@ -19,6 +19,7 @@ import agente_ros as A  # noqa: E402
 from agente import Orden, _dif  # noqa: E402
 from agente_camara import AgenteCamara, percibir  # noqa: E402
 from fronteras import Cierre  # noqa: E402
+from fuerza import Fuerza
 from odometria_ruedas import Ruedas  # noqa: E402
 from nav_msgs.msg import OccupancyGrid, Odometry  # noqa: E402
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data  # noqa: E402
@@ -73,6 +74,11 @@ class NodoCamara(A.NodoAgente):
         self.cfg.vel_min = min(self.cfg.vel_min, self.cfg.vel)
         self.cfg.d_parar, self.cfg.d_lento, self.cfg.margen = AgenteCamara.PARAR, AgenteCamara.LENTO, AgenteCamara.MARGEN
         self.agente = Adaptador(self, self.cfg)
+        self.fuerza, mandar = Fuerza(self.ruedas.pulsos), self.motores.manejar      # el agente pide velocidad; a la placa va fuerza
+
+        def manejar(cmd, vel):
+            return mandar(cmd, self.fuerza.paso(cmd, vel, self.tele, time.monotonic()))
+        self.motores.manejar = manejar
         self.cierre = Cierre(5, 30, 90.0, 12.0)     # con la cámara el mapa crece más lento: sin apuro por terminar
         self.create_subscription(CameraInfo, "/camera/color/camera_info", self._cb_info, qos_profile_sensor_data)
         self.create_subscription(Image, "/camera/depth/image_raw", self._cb_prof,

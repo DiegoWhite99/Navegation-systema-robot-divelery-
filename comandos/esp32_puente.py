@@ -1,4 +1,4 @@
-"""Puente Orin <-> ESP32-S3 (firmware ~/Documents/ROS/esp32/robot_freno).
+"""Puente Orin <-> ESP32-S3 (firmware ~/Documents/ROS/esp32/robot_delivery).
 
 Transporte (ESP_TRANSPORTE en robot.conf):
   cable (desde el 2026-12-09, el del robot)  cable USB con aislamiento galvánico (ADuM3160)

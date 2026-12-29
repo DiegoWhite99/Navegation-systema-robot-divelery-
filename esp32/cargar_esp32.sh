@@ -1,28 +1,16 @@
 #!/bin/bash
-# Compila robot_motores y lo carga a la ESP32-S3. Desde el 2026-12-09 la ESP32 TRABAJA POR CABLE USB
-# (aislado con ADuM3160, ESP_TRANSPORTE=cable en robot.conf): el cable se queda conectado. La WiFi de
-# la placa solo sirve para la carga por OTA.
-#   cargar_esp32.sh             compila, carga por el cable USB (para robot-web con sudo mientras carga)
-#                               y al final verifica la comunicación por el ESP_TRANSPORTE de robot.conf (cable o wifi)
-#   cargar_esp32.sh wifi [IP]   compila y carga por WiFi (OTA, puerto 3232): sin cable y sin sudo.
-#                               Necesita el firmware v2 o v3 ya cargado y el robot DETENIDO: en movimiento
-#                               la ESP32 no atiende la carga.
+# Compila robot_delivery y lo carga a la ESP32-S3. Firmware unificado que combina la lógica de motor
+# de VBLDCLAST (destrabe, transición no bloqueante, freno físico, heading hold) con el protocolo
+# de la Orin (CTRL/MOVE/STATUS/PING, firma HMAC, watchdog, OTA, rescate de arranque).
+#   cargar_esp32.sh             compila, carga por cable USB (para robot-web con sudo mientras carga)
+#                               y verifica la comunicación por el ESP_TRANSPORTE de robot.conf
+#   cargar_esp32.sh wifi [IP]   compila y carga por WiFi (OTA, puerto 3232): sin cable, sin sudo.
+#                               Necesita el firmware v2+ ya cargado y el robot DETENIDO.
 #   cargar_esp32.sh compilar    solo compila (sirve sin la placa conectada)
-# Red a la que se une la ESP32 (robot.conf):
-#   ESP_RED_SSID   la WiFi del lugar (p. ej. WIFICUN_ADMIN; 2.4 GHz). Su clave la toma de NetworkManager
-#                  (la Orin ya está unida a esa red; conexión ESP_RED_CON, si no, la del mismo nombre)
-#                  o de ESP_RED_CLAVE. Sin ESP_RED_SSID: el hotspot de la Orin (AP_SSID / AP_CLAVE).
-#   ORIN_IP        con un router dedicado: IP fija de la Orin (sin clave de órdenes, obedece a esa IP).
-# Claves propias del robot (se crean solas la primera vez y quedan en robot.conf, solo letras hex):
-#   ESP_CLAVE_ORDENES  firma de cada orden (firmware v3): en una red compartida nadie más mueve el robot.
-#                      robot-web la lee al arrancar: tras cambiarla, cargar el firmware y reiniciar robot-web.
-#   OTA_CLAVE          carga por WiFi (no la de la red: en una WiFi compartida la saben otros).
-# Cambiar la red o las claves exige volver a cargar el firmware. red_config.h queda solo para el usuario.
-# Desde el 2026-12-23 por cable se carga robot_freno (código del usuario + orin_cable.ino).
-# robot_motores queda solo para "wifi" (OTA).
-RED_DIR="$(dirname "$(readlink -f "$0")")/robot_motores"
-if [ "$1" = wifi ]; then DIR="$RED_DIR"
-else DIR="$(dirname "$RED_DIR")/robot_freno"; fi
+# Cada carga queda en esp32/cargas.log (fecha, archivo, hash, puerto, resultado).
+# Red y claves: igual que antes (ESP_RED_SSID, ORIN_IP, ESP_CLAVE_ORDENES, OTA_CLAVE en robot.conf).
+ESP_DIR="$(dirname "$(readlink -f "$0")")"
+DIR="$ESP_DIR/robot_delivery"
 FQBN="esp32:esp32:esp32s3:CDCOnBoot=cdc"   # USB nativo como Serial; el puerto UART queda como Serial0
 command -v arduino-cli >/dev/null || { echo "Falta arduino-cli: corre primero instalar_arduino.sh"; exit 1; }
 CONF=/home/robotic/.config/robot_delivery/robot.conf
@@ -61,19 +49,21 @@ c_cadena() { local s=${1//\\/\\\\}; s=${s//\"/\\\"}; printf '"%s"' "$s"; }
     echo "#define RED_OTA_CLAVE $(c_cadena "$OTA_CLAVE")"
     echo "#define RED_CLAVE_ORDENES \"$ESP_CLAVE_ORDENES\""
     if [ -n "$ORIN_IP" ]; then echo "#define RED_ORIN_IP \"$ORIN_IP\""; fi
-  } > "$RED_DIR/red_config.h.tmp"
-) && mv "$RED_DIR/red_config.h.tmp" "$RED_DIR/red_config.h" && chmod 600 "$RED_DIR/red_config.h" \
+  } > "$DIR/red_config.h.tmp"
+) && mv "$DIR/red_config.h.tmp" "$DIR/red_config.h" && chmod 600 "$DIR/red_config.h" \
   || { echo "✗ No pude escribir $DIR/red_config.h"; exit 1; }
 SALIDA="$(mktemp -d)"
 trap 'rm -rf "$SALIDA"' EXIT
 echo "Compilando (red: $RED_SSID, órdenes firmadas${ORIN_IP:+, Orin en $ORIN_IP})…"
 arduino-cli compile --fqbn "$FQBN" --output-dir "$SALIDA" "$DIR" || { echo "✗ No compiló."; exit 1; }
+INO_HASH=$(sha256sum "$DIR/robot_delivery.ino" 2>/dev/null | cut -c1-16)
+LOG_CARGAS="$ESP_DIR/cargas.log"
 [ "$1" = compilar ] && { echo "✓ Compila bien."; exit 0; }
 
 if [ "$1" = wifi ]; then
   ESPOTA="$(ls ~/.arduino15/packages/esp32/hardware/esp32/*/tools/espota.py 2>/dev/null | sort -V | tail -1)"
   [ -f "$ESPOTA" ] || { echo "✗ No encuentro espota.py (viene con el soporte ESP32 de arduino-cli)."; exit 1; }
-  BIN="$SALIDA/robot_motores.ino.bin"
+  BIN="$SALIDA/robot_delivery.ino.bin"
   [ -f "$BIN" ] || { echo "✗ No encuentro el firmware compilado ($BIN)."; exit 1; }
   ESTADO="$(curl -s --max-time 2 "$WEB/api/motores")"
   IP="${2:-$ESP_IP}"
@@ -88,9 +78,11 @@ if [ "$1" = wifi ]; then
   curl -s --max-time 2 -X POST -H "Content-Type: application/json" -d '{}' "$WEB/api/parar" >/dev/null
   echo "Cargando por WiFi a $IP (unos 20 s; al terminar la ESP32 se reinicia y vuelve sola)…"
   if python3 "$ESPOTA" -i "$IP" -p 3232 -a "$OTA_CLAVE" -f "$BIN" -r; then
+    echo "$(date -Is) robot_delivery.ino $INO_HASH wifi:$IP ok" >> "$LOG_CARGAS"
     echo "✓ Firmware cargado por WiFi. En unos segundos vuelve a responder; revisa con: calibration"
     exit 0
   fi
+  echo "$(date -Is) robot_delivery.ino $INO_HASH wifi:$IP fallo" >> "$LOG_CARGAS"
   echo "✗ Falló la carga por WiFi. Revisa que el robot esté detenido y que la ESP32 ya tenga el"
   echo "  firmware v2 (la primera vez se carga por cable: ./cargar_esp32.sh)."
   exit 1
@@ -106,7 +98,11 @@ echo "Parando el servidor web para liberar el puerto ($PUERTO)…"
 sudo systemctl stop robot-web
 arduino-cli upload --fqbn "$FQBN" -p "$PUERTO" --input-dir "$SALIDA" "$DIR" && ok=1
 sudo systemctl start robot-web
-[ -n "$ok" ] || { echo "✗ Falló la carga. Prueba: mantén BOOT, pulsa RESET, suelta BOOT y repite."; exit 1; }
+if [ -z "$ok" ]; then
+  echo "$(date -Is) robot_delivery.ino $INO_HASH cable:$PUERTO fallo" >> "$LOG_CARGAS"
+  echo "✗ Falló la carga. Prueba: mantén BOOT, pulsa RESET, suelta BOOT y repite."; exit 1
+fi
+echo "$(date -Is) robot_delivery.ino $INO_HASH cable:$PUERTO ok" >> "$LOG_CARGAS"
 TR="${ESP_TRANSPORTE:-wifi}"
 if [ "$TR" = cable ]; then
   echo "✓ Firmware cargado. NO desconectes el cable: la ESP32 trabaja por él."
